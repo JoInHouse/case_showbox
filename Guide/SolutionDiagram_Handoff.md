@@ -1,13 +1,13 @@
 # SolutionDiagram — Handoff
 
-Working reference for editing or extending the DevAI "solution hub" diagram and its animation. Last synced with the files on 2026-10-12 (19 tool icons).
+Working reference for editing or extending the DevAI "solution hub" diagram and its animation. Last synced with the files on 2026-11-23 (21 tool icons).
 
 | File | Role |
 |---|---|
 | `img/SolutionDiagram.layered.svg` | The artwork ("main stage"). Layered, with ids/classes for animation. |
 | `pages/SolutionDiagram.html` | Standalone page: fetches the SVG, inlines it, runs the GSAP animation. |
 | `img/devai-mascot.png` | Centre mascot (external raster, referenced by the SVG's pattern fill). |
-| `img/*_Disc.svg`, `*_62x62.svg` | Source logo artwork for tools that were added later (Meraki, Armis, CrowdStrike, Dell, HPE, Oracle ORDS). |
+| `img/*_Disc.svg`, `*_62x62.svg` | Source logo artwork for tools that were added later (Meraki, Armis, CrowdStrike, Dell, HPE, Oracle ORDS, Arxview, AWS). |
 | `img/SolutionDiagram_StaticLayerReorganized.svg` | Flat Figma-style reference used by `scripts/update_layered_svg.py`. |
 | `scripts/update_layered_svg.py` | One-off rebuild script. **Do not re-run** (see Gotchas). |
 
@@ -35,7 +35,7 @@ Working reference for editing or extending the DevAI "solution hub" diagram and 
       orbit-dots > 24 × .orbit-dot   data-dot-index 1..24; twinkle when comet passes
   layer-4-spokes                     ANIMATED: 24 × path.spoke  #spoke-01..24
   layer-5-icons-and-center
-    icon-<seat>-<brand> × 19         ANIMATED: staggered scale-in entrance (ordered by seat)
+    icon-<seat>-<brand> × 21         ANIMATED: staggered scale-in entrance (ordered by seat)
     icon-labels                      STATIC (outlined paths + <text>)
     center-logo                      in the file: a pattern-filled <rect>. At runtime replaced by an <img id="center-logo"> (see below)
 ```
@@ -51,7 +51,7 @@ Dot `n` is at angle `(105 − 15·n) mod 360`. Dot centre = the dot path's secon
 | Dot | Angle | Occupant | Icon id | Spoke (start pt) | Label |
 |---|---|---|---|---|---|
 | 1 | 90° (bottom) | Quantea | `icon-01-quantea` | spoke-20 | below |
-| 2 | 75° | **free** | | spoke-23 | |
+| 2 | 75° | AWS | `icon-02-aws` | spoke-23 | below |
 | 3 | 60° | Zabbix | `icon-03-zabbix` | spoke-03 | below |
 | 4 | 45° | Oracle ORDS | `icon-04-oracle-ords` | spoke-07 | right (lowered) |
 | 5 | 30° | Dynatrace | `icon-05-dynatrace` | spoke-15 | right |
@@ -70,15 +70,14 @@ Dot `n` is at angle `(105 − 15·n) mod 360`. Dot centre = the dot path's secon
 | 18 | 195° | Cisco Intersight | `icon-18-cisco-intersight` | spoke-09 | left |
 | 19 | 180° | Cisco Catalyst Center | `icon-19-cisco-catalyst-center` | spoke-17 | left (2 lines) |
 | 20 | 165° | Cisco SD-WAN | `icon-20-cisco-sdwan` | spoke-24 | below |
-| 21 | 150° | Meraki | `icon-21-meraki` | spoke-04 | below |
-| 22 | 135° | **free** | | spoke-08 | |
+| 21 | 150° | Meraki | `icon-21-meraki` | spoke-04 | left (lowered) |
+| 22 | 135° | Arxview | `icon-22-arxview` | spoke-08 | left |
 | 23 | 120° | Splunk | `icon-23-splunk` | spoke-16 | below |
 | 24 | 105° | **free** | | spoke-12 | |
 
 **Id scheme:** `icon-<seat>-<brand>`, where `<seat>` is the two-digit dot index from the table (so numbers have gaps at free seats), and each group carries `data-seat="<n>"`. Groups sit in the SVG in seat order. The old positional ids (`icon-01-top`, `icon-13-top-center`, …) and `data-position` are gone; nothing in the page depended on them beyond the `icon-` prefix. Spokes are still numbered independently of seats (`spoke-06` ↔ dot 10, etc.) — use the table's Spoke column.
 
-**Free seats: dots 2, 10, 12, 22, 24.** Watch label room before using one:
-- Dot 22 (135°): a below-label collides with Splunk's disc (x≈245). Use a left label or two lines.
+**Free seats: dots 10, 12, 24.** Watch label room before using one:
 - Dot 10 (315°): right label fits (HPE OneView used to sit there with one at x=663).
 - Dot 12 (285°): label above sits between the VMware label (y≈92–102) and ServiceNow's (y≈128–139); keep it short.
 - Dot 24 (105°): below label fits (Dell OME used to sit there with one at y=757), but it sits close to the Quantea label.
@@ -86,6 +85,10 @@ Dot `n` is at angle `(105 − 15·n) mod 360`. Dot centre = the dot path's secon
 **Seat moves (2026-10-01).** VMware, Nautobot and Netbox each moved one seat clockwise (14→13, 15→14, 16→15), and HPE OneView (10→16) and Dell OME (24→17) took the two seats this freed next to Cisco Intersight. The three moved groups whose shapes use absolute coordinates are wrapped in an inner `<g transform="translate(dx dy)">` (VMware `72.461 −7`, Nautobot `70 −29`, Netbox `59 −46`), and their outlined-path labels carry the same `transform`. HPE OneView and Dell OME just had their inner `translate` changed. Their `<text>` labels are now left labels (`text-anchor="end"`), because a label above the disc would run into the neighbouring disc. Dell OME's label sits at `y=285` (4px above the usual centre line), and Cisco Intersight's outlined label is now a left label: its path carries `transform="translate(-30 39.5)"`, which centres it vertically between the Dell OME and Cisco Catalyst Center labels (≈350) and right-aligns it to x≈102 like Catalyst Center (the logo stays on its spoke), so the Dell OME and Cisco Intersight labels have room between them.
 
 **Oracle ORDS (2026-10-12)** took dot 4 (45°), between Zabbix and Dynatrace. Its logo is translated to `(592.461 600.891)` (spoke-07's start point minus 31). A standard right label (baseline ≈636) would sit right under the Dynatrace label (y≈611–622), so it is a right label lowered to `x=663 y=650`, below the Dynatrace label. To give the two labels room, the Dynatrace outlined-path label was moved from below its disc to its right: the path carries `transform="translate(38 -38)"` (now x≈708–770, y≈574–584, slightly below the disc's centre line). The logo has no internal ids.
+
+**Arxview (2026-11-12)** took dot 22 (135°), between Meraki and Splunk. Its logo (`img/Arxview_62x62_disc.svg`) is translated to `(186 600.891)` (spoke-08's start point minus 31). A below label would hit Splunk's disc (x≈245), so it is a standard left label at `x=178 y=636` (`text-anchor="end"`). Meraki's label used to sit below its disc (`x=171 y=622`, centred), where it ran into the Arxview disc, so it was moved to a left label at `x=132 y=591.5` (`text-anchor="end"`). That baseline puts it halfway between the Cisco SD-WAN label (y≈536–548) and the Arxview label (y≈626–636), about 34px from each, rather than level with its disc's centre. The logo has no internal ids.
+
+**AWS (2026-11-23)** took dot 2 (75°), between Quantea and Zabbix. Its logo (`img/AWS_62x62.svg`, dark `#203344` disc) has a 1px `#F7F7F7` outline added (the same inset stroke `<rect>` Arxview uses), so it stands out from the dark background. The logo is translated to `(463.461 675.891)` (spoke-23's start point minus 31). It has a below label at `x=497.5 y=760` (`text-anchor="middle"`). That is 3px right of the disc centre so the gaps to the Quantea label (x≈394–449) and the Zabbix label (x≈546–590) are equal, ≈33px each. The baseline follows the arc between Zabbix (730) and Quantea (769). The logo has no internal ids.
 
 ## Adding a new tool logo (recipe)
 
@@ -106,7 +109,7 @@ Dot `n` is at angle `(105 − 15·n) mod 360`. Dot centre = the dot path's secon
    ```
    Placement rules derived from existing labels (S = disc centre, disc half-width 31):
    - **Right:** `text-anchor="start"`, `x ≈ S.x + 31 + 8.5`, `y ≈ S.y + 4.5`.
-   - **Below:** `text-anchor="middle"`, `x = S.x`, `y ≈ S.y + 31 + 19` (Meraki is +18.6; Splunk +22).
+   - **Below:** `text-anchor="middle"`, `x = S.x`, `y ≈ S.y + 31 + 19` (Splunk is +22).
    - **Above:** centred, baseline ≈ 10px above the disc top.
    - **Left:** right-aligned to `x ≈ S.x − 31 − 8`.
 4. Make every `id` inside the pasted logo unique — clipPaths, masks and gradients collide silently. Existing ones in use: `clip0_9561_3561`, `clip1_9561_3561` (Dell), `clip0_9561_3566`, `clip1_9561_3566` (HPE), `mask0_8225_5850` (icon-20), `paint0_radial_8905_3493` (icon-18), plus the `*_8225_5850` gradients in `<defs>`.
