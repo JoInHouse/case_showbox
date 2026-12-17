@@ -1,0 +1,1592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Server correlation — DevAI NEO</title>
+  <!--
+    DevAI NEO — Discrepancy Agent, Servers Profile › Correlation tab.
+    Figma: DevAI_TechBuddy_PoC › "DevAI App - enhancements - Dec 16, 2026"
+    (frames DiscripencyAgent_Correlation01 / 02 / 03).
+
+    One UI, three interaction states:
+      1. Default        — total bar split into "seen in all tools" vs
+                          "seen in one tool only"; a funnel projects the
+                          shared column into the correlation breakdown.
+      2. Tools expanded — "View details by N connected tools" grows one
+                          bar per tool; the shaded column + divider grow
+                          with it.
+      3. Row expanded   — "Show details" on a status row reveals its
+                          sub-groups with per-field agreement.
+
+    Everything renders from one mock dataset (CORRELATION below) so the
+    bars, legend, table and headline always agree. GSAP drives the intro
+    timeline and the two disclosures. Jump straight to a frame with
+    #state=1 | #state=2 | #state=3, and stress-test the overlap with
+    #data=typical | low | minimal. No build step.
+
+    Design variants (switcher bottom-right, or #variant=…):
+      baseline — the Figma treatment: shaded column + funnel to a centred
+                 breakdown.
+      aligned  — the breakdown bar sits under the 1,100 segment on the same
+                 x and scale, so position does the linking; on load a copy
+                 of the segment drops down and splits into the statuses.
+      select   — the top bar is a master/detail control: pick either
+                 segment and the shaded column, funnel and analysis below
+                 follow it (#variant=select&subject=only).
+      venn     — Figma DiscripencyAgent_correlation_venngraph (110778:142427).
+                 One circle per tool; the overlap (lens) is the servers seen in
+                 all tools, each crescent the servers only that tool has. The
+                 figure takes ~70 % of the top area; a secondary column of
+                 notes (total bar, per-tool counts) takes the rest. Hover
+                 highlights stay inside the area they start in (figure or
+                 notes). The funnel narrows to the lens's leader line.
+                 Circles are sized by area from the data, but each crescent
+                 is kept at least as wide as in Figma (71 / 27 px) so a small
+                 one-tool-only set stays visible. On load the circles slide
+                 together and the lens appears where they overlap.
+  -->
+  <link rel="stylesheet" href="../css/tokens.css">
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <style>
+    /* ============================================================
+       Page-scoped styles. Semantic colours below are the Figma
+       variables (sementics/green/greentone-2, greentone, bluetone).
+       ============================================================ */
+    :root {
+      --cor-confirmed:  #167B59;               /* greentone-2 */
+      --cor-fixed:      #0B8F60;               /* greentone   */
+      --cor-review:     var(--neo-danger);     /* #E95F35     */
+      --cor-unresolved: var(--neo-danger-2);   /* #EC2138     */
+      --cor-seen:       var(--neo-link);       /* total bar, seen in all */
+      --cor-seen-tool:  #80B3FF;               /* bluetone — per-tool seen in all */
+      --cor-only:       var(--neo-fg-2);       /* seen in one tool only */
+      --cor-wash:       var(--neo-indigo-light-200);
+
+      --cor-label-w: 120px;   /* chart label column */
+      --u: 0.4364px;          /* px per server — the one scale every bar uses (set from JS) */
+      --seen-w: 480px;        /* = --u × seen-in-all count (set from JS) */
+      --bd-w: 480px;          /* aligned variant: breakdown width, ≥ --seen-w (set from JS) */
+      --wash-bottom: 0px;     /* aligned variant: where the column stops and the zoom connector starts */
+
+      /* Selection geometry (ratios of --seen-w), tweened by GSAP in the "select" variant.
+         Defaults reproduce the baseline: the wash covers exactly the seen-in-all column. */
+      --sel-x-r: 0;
+      --sel-w-r: 1;
+      --sel-min: 0px;
+      --sel-l: calc(var(--cor-label-w) + var(--seen-w) * var(--sel-x-r));
+      --sel-w: max(calc(var(--seen-w) * var(--sel-w-r)), var(--sel-min));
+
+      /* Wash tints: band = header strip, body→fade = column, edge = funnel foot / title strip. */
+      --t-band: #D6E4FF;
+      --t-body: #EAF1FE;
+      --t-fade: #F7FAFF;
+      --t-edge: #DCE8FD;
+    }
+
+    html, body { height: 100%; overflow: hidden; }
+    body { background: var(--neo-app-bg); }
+    .neo-app { padding-top: var(--space-3); }
+
+    /* ---------- Left rail (same shell as discrepancy-comparison / assets-inventory) ---------- */
+    .cor-rail {
+      padding: var(--space-3) var(--space-2); gap: var(--space-1); overflow: hidden;
+      height: calc(100vh - var(--space-6));
+      position: sticky; top: var(--space-3); align-self: start;
+    }
+    .cor-rail__brand { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2) var(--space-3); }
+    .cor-rail__brand .txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .cor-rail__brand .txt .t { font-weight: 700; font-size: var(--text-sm); color: var(--neo-fg-1); line-height: var(--lh-tight); }
+    .cor-rail__brand .txt .s { font-size: var(--text-xs); color: var(--neo-fg-3); line-height: var(--lh-tight); }
+    .cor-rail__collapse { margin-left: auto; width: 20px; height: 20px; display: grid; place-items: center; cursor: pointer; border-radius: var(--radius-sm); }
+    .cor-rail__collapse:hover { background: var(--neo-bg-2); }
+
+    .cor-env {
+      display: flex; align-items: center; gap: var(--space-2); width: 100%;
+      padding: var(--space-1) var(--space-2); height: 40px;
+      border: 1px solid var(--neo-indigo-hair); border-radius: var(--radius-sm);
+      background: var(--neo-surface); cursor: pointer; text-align: left; font: inherit;
+      margin-bottom: var(--space-2);
+    }
+    .cor-env:hover { background: var(--neo-bg-2); }
+    .cor-env .ic { flex: 0 0 16px; display: grid; place-items: center; color: var(--neo-fg-2); }
+    .cor-env .txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+    .cor-env .txt .k { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--neo-fg-3); line-height: var(--lh-tight); }
+    .cor-env .txt .v { font-size: var(--text-xs); font-weight: 700; color: var(--neo-fg-1); line-height: var(--lh-snug); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .cor-newchat {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
+      font-size: var(--text-sm); font-weight: 600; color: var(--neo-fg-1);
+      cursor: pointer; margin-bottom: var(--space-1);
+    }
+    .cor-newchat:hover { background: var(--neo-bg-2); }
+    .cor-rail__section { font-size: var(--text-xs); color: var(--neo-fg-4); font-weight: 600; padding: var(--space-3) var(--space-2) var(--space-1); letter-spacing: .02em; }
+    .cor-newchat + .cor-rail__scroll > .cor-rail__section:first-child { padding-top: 0; }
+    .cor-rail__scroll { overflow-y: auto; flex: 1; min-height: 0; margin-right: calc(var(--space-1) * -1); padding-right: var(--space-1); }
+    .cor-rail__scroll .neo-sidebar__item { height: 28px; padding: 0 10px; margin: 0; }
+    .neo-sidebar__item .ic { flex: 0 0 16px; width: 16px; height: 16px; display: grid; place-items: center; color: currentColor; }
+    .neo-sidebar__item .ic img, .neo-sidebar__item .ic svg { display: block; }
+    .neo-sidebar__item.active .ic { color: #fff; }
+
+    .cor-rail__foot { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-2) var(--space-1); border-top: 1px solid var(--neo-indigo-100); margin-top: var(--space-2); }
+    .cor-rail__foot .av { width: 32px; height: 32px; border-radius: var(--radius-pill); flex-shrink: 0; background: var(--neo-indigo); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: var(--text-xs); }
+    .cor-rail__foot .txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .cor-rail__foot .txt .t { font-size: var(--text-sm); font-weight: 600; color: var(--neo-fg-1); line-height: var(--lh-tight); }
+    .cor-rail__foot .txt .s { font-size: var(--text-xs); color: var(--neo-fg-3); line-height: var(--lh-tight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cor-rail__foot .gear { margin-left: auto; cursor: pointer; display: grid; place-items: center; }
+
+    /* ---------- Workspace (main panel scrolls internally) ---------- */
+    .neo-main {
+      display: flex; flex-direction: column; gap: var(--space-4);
+      padding: var(--space-5) var(--space-4);
+      height: calc(100vh - var(--space-6));
+      position: sticky; top: var(--space-3);
+      overflow-y: auto;
+    }
+
+    button { font: inherit; color: inherit; }
+
+    /* Header row: Back · Servers Profile: [ServiceNow] ⟷ [VMware vROps] Switch ⌄ ··· [GenAI] */
+    .cor-head { display: flex; align-items: center; gap: var(--space-5); }
+    .cor-back {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      height: 26px; padding: var(--space-1) var(--space-2);
+      border: 1px solid var(--neo-fg-5); border-radius: var(--radius-sm);
+      background: var(--neo-surface); font-size: var(--text-xs); cursor: pointer;
+    }
+    .cor-back:hover { background: var(--neo-bg-2); }
+    .cor-back img { transform: scaleX(-1); }
+    .cor-profile { display: flex; align-items: center; gap: var(--space-1); padding-left: var(--space-1); }
+    .cor-profile__label { font-size: var(--text-md); font-weight: 600; margin-right: 2px; }
+    .cor-chip {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      padding: var(--space-1) var(--space-2);
+      background: var(--cor-wash); border: 1px solid var(--neo-indigo-100);
+      border-radius: 24px; font-size: var(--text-xs); line-height: 16px; white-space: nowrap;
+    }
+    .cor-chip img { width: 16px; height: 16px; }
+    .cor-switch {
+      display: inline-flex; align-items: center; gap: 2px;
+      padding: var(--space-1); border: 0; background: none; border-radius: 24px;
+      color: var(--neo-indigo); font-size: var(--text-sm); line-height: 20px; cursor: pointer;
+    }
+    .cor-switch:hover { background: var(--neo-indigo-50); }
+    .cor-ai {
+      margin-left: auto; display: grid; place-items: center;
+      padding: 6px var(--space-2); border-radius: 17px; cursor: pointer;
+      border: 1px solid var(--neo-indigo-hair);
+      background: linear-gradient(-79deg, rgba(8,118,245,.105) 1%, rgba(213,173,253,.15) 93%);
+      transition: box-shadow 160ms ease;
+    }
+    .cor-ai:hover { box-shadow: var(--shadow-2); }
+
+    /* Underline tabs */
+    .cor-tabs { display: flex; align-items: flex-start; gap: var(--space-6); height: 24px; }
+    .cor-tab {
+      position: relative; padding: 0 0 6px; border: 0; background: none;
+      font-size: var(--text-sm); line-height: 18px; cursor: pointer; color: var(--neo-fg-1);
+    }
+    .cor-tab::after {
+      content: ''; position: absolute; left: -2px; right: -2px; bottom: 0; height: 3px;
+      border-radius: var(--radius-xs); background: transparent; transition: background 140ms ease;
+    }
+    .cor-tab:hover::after { background: var(--neo-indigo-200); }
+    .cor-tab.active { font-weight: 600; }
+    .cor-tab.active::after { background: var(--neo-link); }
+
+    .cor-headline { font-size: var(--text-lg); font-weight: 600; line-height: 1.25; color: var(--neo-fg-1); padding: var(--space-4) 0 0; margin: 0; }
+
+    /* ============================================================
+       Overlap chart
+       ============================================================ */
+    .cor-chart { position: relative; padding-bottom: var(--space-3); }
+
+    /* Shaded "seen in all tools" column + the dashed divider: both are
+       pinned top/bottom, so they grow with the chart when tool rows open. */
+    .cor-wash {
+      position: absolute; top: 0; bottom: 0;
+      left: var(--sel-l); width: var(--sel-w);
+      background:
+        linear-gradient(180deg, var(--t-band) 0, var(--t-band) 32px, transparent 32px),
+        linear-gradient(180deg, var(--t-body) 32px, var(--t-fade) 100%);
+      pointer-events: none;
+    }
+    .cor-divider {
+      position: absolute; top: 0; bottom: 0;
+      left: calc(var(--cor-label-w) + var(--seen-w));
+      border-left: 1px dashed var(--neo-fg-2);
+      pointer-events: none;
+    }
+
+    .cor-chart__head, .cor-row {
+      position: relative; display: grid;
+      /* The middle track never gets narrower than its label, so a short seen-in-all
+         segment pushes the "one tool only" heading along instead of colliding with it. */
+      grid-template-columns: var(--cor-label-w) minmax(var(--seen-w), max-content) auto;
+      align-items: center;
+    }
+    .cor-chart__head { height: 32px; font-size: var(--text-sm); font-weight: 600; }
+    .cor-colhead { justify-self: start; padding: 0 var(--space-2); line-height: 32px; white-space: nowrap; }
+    button.cor-colhead { border: 0; background: none; font-weight: 600; cursor: pointer; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+
+    .cor-row { grid-template-columns: var(--cor-label-w) 1fr; }
+    .cor-row--total { margin-top: var(--space-3); height: 48px; }
+    .cor-row--tool  { height: 48px; }
+    .cor-tools { overflow: hidden; height: 0; }
+    .cor-row__label { font-size: var(--text-sm); line-height: 16px; color: var(--neo-fg-1); }
+    .cor-row--total .cor-row__label { font-weight: 600; }
+    .cor-row--tool .cor-row__label { display: flex; align-items: flex-start; gap: var(--space-1); line-height: 14px; }
+    .cor-row--tool .cor-row__label img { width: 16px; height: 16px; flex-shrink: 0; }
+
+    /* Bars: width = count × --u, so every bar shares one scale anchored on the total. */
+    .cor-track { display: flex; align-items: center; }
+    .cor-seg {
+      display: flex; align-items: center; height: 100%; flex-shrink: 0;
+      width: calc(var(--u) * var(--n));
+      padding: 0 var(--space-2); border: 0; cursor: pointer;
+      font-size: var(--text-sm); white-space: nowrap; text-align: left;
+      transition: filter 140ms ease;
+    }
+    .cor-seg:hover, .cor-seg:focus-visible { filter: brightness(1.08); }
+    /* A segment too short for its number drops the number (the heading carries it instead). */
+    .cor-seg.is-tight { padding: 0; }
+    .cor-seg.is-tight .n { display: none; }
+    .cor-colhead .cnt { display: none; font-weight: 400; color: var(--neo-fg-2); }
+    .cor-chart.seen-tight .cor-colhead .cnt { display: inline; }
+    /* Narrow seen column: the heading becomes a tab sitting on the column, the divider starts
+       below it, and the disclosure link gets a surface chip so the dashed line can't cut through text. */
+    .cor-chart.is-narrow .cor-divider { top: 32px; }
+    .cor-chart.is-narrow #chartHead > .cor-colhead:nth-child(2) { background: var(--t-band); border-radius: var(--radius-sm) var(--radius-sm) var(--radius-sm) 0; }
+    .cor-chart.is-narrow .cor-more { z-index: 1; background: var(--neo-surface); border-radius: var(--radius-sm); padding: 0 var(--space-1); margin-left: calc(var(--cor-label-w) + var(--space-1)); }
+    .cor-seg:hover .n, .cor-seg:focus-visible .n { text-decoration: underline; text-underline-offset: 2px; }
+    .cor-row--total .cor-track { height: 48px; }
+    .cor-row--total .cor-seg { color: #fff; font-weight: 600; }
+    .cor-row--total .cor-seg--seen { background: var(--cor-seen); border-radius: var(--radius-md) 0 0 var(--radius-md); }
+    .cor-row--total .cor-seg--only { background: var(--cor-only); border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+    .cor-row--tool .cor-track { height: 20px; }
+    .cor-row--tool .cor-seg--seen { background: var(--cor-seen-tool); color: var(--neo-fg-1); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+    .cor-row--tool .cor-seg--only { background: var(--cor-only); padding: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+    .cor-row--tool .cor-trail { padding-left: var(--space-1); font-size: var(--text-sm); }
+
+    .cor-more {
+      position: relative; display: inline-flex; align-items: center; gap: var(--space-1);
+      margin: var(--space-2) 0 0 calc(var(--cor-label-w) + var(--space-2));
+      padding: 0; border: 0; background: none; cursor: pointer;
+      color: var(--neo-link); font-size: var(--text-sm); line-height: 18px;
+    }
+    .cor-more:hover .t { text-decoration: underline; text-underline-offset: 2px; }
+    .cor-chev { width: 14px; height: 14px; transition: transform 240ms ease; flex-shrink: 0; }
+    .cor-more.is-open .cor-chev,
+    .cor-toggle.is-open .cor-chev { transform: rotate(180deg); }
+
+    /* Funnel: projects the shared column down onto the full-width details. */
+    .cor-funnel {
+      height: 24px; margin-top: calc(var(--space-4) * -1);
+      clip-path: polygon(var(--sel-l) 0, calc(var(--sel-l) + var(--sel-w)) 0, 100% 100%, 0 100%);
+      background: linear-gradient(180deg, var(--t-fade) 0%, var(--t-edge) 100%);
+    }
+
+    /* ============================================================
+       Correlation details
+       ============================================================ */
+    .cor-details { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding-bottom: var(--space-2); }
+    .cor-details__title {
+      align-self: stretch; text-align: center;
+      padding: var(--space-2) 0 var(--space-2) var(--space-2);
+      background: linear-gradient(180deg, var(--t-edge) 0%, var(--neo-surface) 100%);
+      font-size: var(--text-sm); font-weight: 600;
+    }
+    .cor-details__title .txt { display: inline-block; }
+
+    .cor-breakdown { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); width: 100%; }
+    .cor-stack { display: flex; gap: 2px; width: 100%; max-width: 804px; height: 30px; padding: 0 var(--space-2); }
+    .cor-stack__seg {
+      flex: var(--n) 1 0; min-width: 4px; cursor: pointer; transition: opacity 160ms ease;
+      display: flex; align-items: center; overflow: hidden;
+    }
+    .cor-stack__seg .v { display: none; color: #fff; font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
+    .cor-stack__seg:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+    .cor-stack__seg:last-child  { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+
+    .cor-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-1) 28px; padding: 0 var(--space-2); }
+    .cor-legend__item {
+      display: inline-flex; align-items: center; gap: var(--space-2);
+      padding: 2px var(--space-1); border: 0; background: none; border-radius: var(--radius-sm);
+      font-size: var(--text-sm); cursor: pointer; transition: opacity 160ms ease, background 140ms ease;
+    }
+    .cor-legend__item:hover, .cor-legend__item:focus-visible { background: var(--neo-bg-2); }
+    /* GSAP fades the legend in. A CSS opacity transition on the same element fights it
+       (the tween can read a mid-transition value and end hidden), so it's off during the intro. */
+    .is-intro .cor-legend__item { transition: none; }
+    .cor-legend__item b { font-weight: 600; margin-left: var(--space-2); }
+    .cor-sw { width: 8px; height: 8px; border-radius: var(--radius-xs); flex-shrink: 0; }
+    .is-dim { opacity: .3; }
+
+    /* ---------- Status table ---------- */
+    .cor-table-wrap { align-self: stretch; padding: var(--space-2) var(--space-2) 0; }
+    .cor-table { border: 1px solid var(--neo-indigo-hair); border-radius: var(--radius-md); overflow: hidden; background: var(--neo-surface); }
+    .cor-tr { display: grid; grid-template-columns: 180px 82px minmax(0, 1fr) 271px; align-items: center; min-height: 36px; }
+    .cor-tr > * { min-width: 0; }
+    .cor-thead { background: var(--neo-bg-2); min-height: 31px; font-size: var(--text-xs); font-weight: 600; }
+    .cor-thead > :first-child { padding-left: var(--space-1); }
+    .cor-thead > :nth-child(2), .cor-thead > :nth-child(3) { padding-left: var(--space-2); }
+    .cor-thead > :last-child { padding-right: var(--space-2); text-align: right; }
+
+    .cor-group { border-top: 1px solid var(--neo-border); transition: background 160ms ease; }
+    .cor-group.is-focus > .cor-tr--main { background: var(--neo-bg-3); }
+    .cor-tr--main .cor-status { display: flex; align-items: center; gap: var(--space-3); padding: 2px var(--space-1); font-size: var(--text-sm); }
+    .cor-tr--main .cor-status .cor-sw { width: 12px; height: 12px; }
+    .cor-tr--main .cor-summary,
+    .cor-tr--sub  .cor-summary { padding-left: var(--space-2); font-size: var(--text-xs); color: var(--neo-fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Count cell = whole-cell button (NEO grammar: indigo-50 fill + link-blue underline on hover). */
+    .cor-count {
+      align-self: stretch; display: flex; align-items: center;
+      padding: 0 var(--space-2); border: 0; background: none; cursor: pointer;
+      color: var(--neo-link); font-size: var(--text-sm); font-weight: 600; text-align: left;
+    }
+    .cor-count:hover, .cor-count:focus-visible { background: var(--neo-indigo-50); text-decoration: underline; text-underline-offset: 2px; }
+
+    .cor-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-4); padding: 0 var(--space-2); }
+    .cor-fix {
+      display: inline-flex; align-items: center; height: 28px; padding: 0 var(--space-1) 0 var(--space-2);
+      background: var(--neo-indigo-light-100); border: 1px solid var(--neo-indigo);
+      border-radius: 14px; font-size: var(--text-sm); white-space: nowrap; cursor: pointer;
+      transition: background 140ms ease;
+    }
+    .cor-fix:hover, .cor-fix:focus-visible { background: var(--neo-indigo-light-200); }
+    .cor-fix img { width: 14px; height: 14px; }
+    /* Disclosure, not navigation: no underline, soft fill only. */
+    .cor-toggle {
+      display: inline-flex; align-items: center; padding: 2px var(--space-1); margin-right: calc(var(--space-1) * -1);
+      border: 0; background: none; border-radius: var(--radius-sm);
+      font-size: var(--text-sm); white-space: nowrap; cursor: pointer;
+    }
+    .cor-toggle:hover, .cor-toggle:focus-visible { background: var(--neo-bg-2); }
+
+    /* Sub-groups */
+    .cor-subs { height: 0; overflow: hidden; border-top: 1px solid transparent; }
+    .cor-group.is-open .cor-subs { border-top-color: var(--neo-border); }
+    .cor-tr--sub { background: var(--neo-bg-2); cursor: pointer; transition: background 120ms ease; }
+    .cor-tr--sub + .cor-tr--sub { margin-top: 2px; }
+    .cor-tr--sub:hover, .cor-tr--sub:focus-within { background: var(--neo-indigo-50); }
+    .cor-tr--sub .cor-subcount { padding-left: var(--space-2); font-size: var(--text-sm); }
+    .cor-fields { display: flex; gap: var(--space-6); }
+    .cor-field { display: inline-flex; align-items: center; gap: 3px; color: var(--neo-fg-1); }
+    .cor-field b { font-weight: 600; }
+    .cor-field svg { flex-shrink: 0; }
+    .cor-field.none, .cor-field.none b { color: var(--neo-fg-4); }
+    .cor-field.none b { color: var(--neo-fg-1); }
+    .cor-view {
+      display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none;
+      color: var(--neo-link); font-size: var(--text-sm); cursor: pointer; white-space: nowrap;
+    }
+    .cor-tr--sub:hover .cor-view, .cor-view:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+    .cor-note { color: var(--neo-fg-1); }
+
+    :focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+
+    /* ============================================================
+       Variant 2 — aligned: breakdown on the parent's x + scale
+       ============================================================ */
+    .cor-row--breakdown { display: none; }
+    .v-aligned .cor-row--breakdown {
+      display: grid; align-items: start; height: auto;
+      margin-top: var(--space-5); padding-bottom: var(--space-1);
+    }
+    .v-aligned .cor-row--breakdown .cor-row__label { font-weight: 600; padding-top: 7px; display: flex; flex-direction: column; gap: 2px; }
+    .cor-zoomnote { display: none; font-size: var(--text-xs); font-weight: 400; color: var(--neo-fg-3); line-height: 16px; }
+    .v-aligned.is-zoomed .cor-zoomnote { display: block; }
+    .v-aligned .cor-row--breakdown > .cor-row__label,
+    .v-aligned .cor-row--breakdown > #breakdownSlot { position: relative; }
+
+    /* One flat tint from the column, through the connector, into the breakdown region, so
+       there's no seam. The column stops at --wash-bottom; when the seen segment is wide
+       enough the connector is a plain rectangle, when it's short it widens to --bd-w. */
+    .v-aligned .cor-wash { bottom: var(--wash-bottom); background: linear-gradient(180deg, var(--t-band) 0, var(--t-band) 32px, var(--t-body) 32px); }
+    .v-aligned .cor-divider { bottom: var(--wash-bottom); }
+    .cor-zoom, .cor-bd-bg { display: none; }
+    .v-aligned .cor-zoom, .v-aligned .cor-bd-bg { display: block; position: absolute; left: var(--cor-label-w); width: var(--bd-w); background: var(--t-body); pointer-events: none; }
+    .v-aligned .cor-zoom { top: calc(var(--space-5) * -1); height: var(--space-5); clip-path: polygon(0 0, var(--seen-w) 0, 100% 100%, 0 100%); }
+    .v-aligned .cor-bd-bg { top: 0; bottom: calc(var(--space-4) * -1); border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+    .v-aligned .cor-funnel { display: none; }
+    .v-aligned .cor-chart { padding-bottom: var(--space-4); }
+    .v-aligned .cor-breakdown { width: var(--bd-w); align-items: flex-start; }
+    .v-aligned .cor-stack { max-width: none; padding: 0; }
+    .v-aligned .cor-stack__seg { padding-left: var(--space-2); }
+    .v-aligned .cor-stack__seg .v { display: block; }
+    .v-aligned .cor-stack__seg.is-tight .v { visibility: hidden; }
+    .v-aligned .cor-legend { justify-content: flex-start; gap: 2px var(--space-2); padding: 0; margin-left: calc(var(--space-1) * -1); }
+    .v-aligned .cor-legend__item { font-size: var(--text-xs); }
+    /* Counts already sit on the segments (and in the table), so the legend is just a key here. */
+    .v-aligned .cor-legend__item .c { display: none; }
+    .v-aligned .cor-details { padding-top: var(--space-2); }
+    .v-aligned .cor-details__title { text-align: left; background: none; padding: var(--space-2) var(--space-2) 0; }
+    .cor-ghost { position: absolute; z-index: 2; background: var(--cor-seen); border-radius: var(--radius-md) 0 0 var(--radius-md); pointer-events: none; }
+
+    /* Variants 2 + 3: the title names its subject in the subject's own colour. */
+    .v-aligned .cor-num, .v-select .cor-num { color: var(--cor-seen); }
+    .v-select.is-subject-only .cor-num { color: var(--cor-only); }
+
+    /* ============================================================
+       Variant 3 — select: the top bar is a master/detail control
+       ============================================================ */
+    .v-select button.cor-colhead:not(.is-selected) { color: var(--neo-fg-2); }
+    .v-select button.cor-colhead:not(.is-selected):hover { color: var(--neo-fg-1); background: var(--neo-bg-2); }
+    .v-select .cor-seg:hover .n, .v-select .cor-seg:focus-visible .n { text-decoration: none; }  /* selects, doesn't navigate */
+    .v-select #totalRow .cor-seg { position: relative; transition: filter 140ms ease, box-shadow 200ms ease; }
+    .v-select #totalRow .cor-seg.is-selected { z-index: 1; box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ring); }
+    .v-select #totalRow .cor-seg--seen { --ring: var(--cor-seen); }
+    .v-select #totalRow .cor-seg--only { --ring: var(--cor-only); }
+
+    /* ============================================================
+       Variant 4 — venn: tool circles on the left, summary on the right
+       ============================================================ */
+    .cor-venn { display: none; }
+    /* Primary figure ~70 %, secondary notes ~30 %; wraps under the figure when the panel is narrow. */
+    .v-venn .cor-venn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6) var(--space-8); margin-top: var(--space-4); }
+    .v-venn .cor-chart { display: none; }
+    /* Funnel: a triangle from the lens's leader line out to the full width (Figma Vector 3370). */
+    .v-venn .cor-funnel {
+      margin-top: 0;
+      clip-path: polygon(0 100%, var(--apex-x, 228px) 0, 100% 100%);
+      background: linear-gradient(180deg, #B2D5FF 0%, rgba(178, 213, 255, .5) 100%);
+    }
+
+    .cor-venn__fig { position: relative; flex: 7 1 0; min-width: 440px; }
+    .cor-venn__fig svg { display: block; overflow: visible; }
+    .vn-reg { cursor: pointer; transition: fill 160ms ease; }
+    .vn-lens { fill: var(--neo-link); }
+    .vn-only { fill: var(--neo-fg-2); }
+    .vn-ring { fill: none; pointer-events: none; transition: stroke-width 160ms ease; }
+    .vn-ring.is-hot { stroke-width: 3; }
+    .vn-label { font-size: var(--text-sm); font-weight: 600; fill: #fff; pointer-events: none; transition: fill-opacity 160ms ease; }
+    .vn-label.is-out { fill: var(--neo-fg-1); }
+    .vn-leader { pointer-events: none; }
+    /* Dimming uses fill, not opacity: the regions are stacked, and see-through ones would muddy. */
+    .cor-venn__fig.has-hot .vn-lens:not(.is-hot) { fill: #A9CBF7; }
+    .cor-venn__fig.has-hot .vn-only:not(.is-hot) { fill: #BCC1CE; }
+    .cor-venn__fig.has-hot .vn-label:not(.is-hot) { fill-opacity: .55; }
+
+    .cor-venn__tool {
+      position: absolute; display: flex; align-items: flex-start; gap: var(--space-1);
+      padding: var(--space-1) var(--space-1) var(--space-1) 0; border: 0; background: none; border-radius: var(--radius-sm);
+      font-size: var(--text-sm); font-weight: 600; line-height: 14px; text-align: left; white-space: nowrap; cursor: pointer;
+    }
+    .cor-venn__tool img { width: 16px; height: 16px; flex-shrink: 0; }
+    .cor-venn__tool:hover .nm, .cor-vtool__name:hover .nm { text-decoration: underline; text-underline-offset: 2px; }
+
+    /* ---- Secondary notes ---- */
+    .cor-venn__side { flex: 3 1 0; min-width: 260px; display: flex; flex-direction: column; gap: var(--space-6); }
+    .cor-vsum { display: flex; flex-direction: column; gap: var(--space-2); }
+    .cor-vsum__title { font-size: var(--text-sm); font-weight: 600; line-height: 16px; }
+    .cor-vbar { display: flex; height: 32px; }
+    .cor-vbar__seg {
+      flex: var(--n) 1 0; min-width: 0; display: flex; align-items: center;
+      padding: 0 var(--space-2); border: 0; overflow: hidden; cursor: pointer;
+      color: #fff; font-size: var(--text-sm); font-weight: 600; white-space: nowrap; text-align: left;
+      transition: opacity 160ms ease, filter 140ms ease;
+    }
+    .cor-vbar__seg:hover, .cor-vbar__seg:focus-visible { filter: brightness(1.08); }
+    .cor-vbar__seg--all  { background: var(--neo-link); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+    .cor-vbar__seg--only { background: var(--cor-only); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+    .cor-vbar__seg.is-tight { padding: 0; }
+    .cor-vbar__seg.is-tight .n { display: none; }
+    .cor-vkeys { display: flex; flex-wrap: wrap; gap: 2px var(--space-4); font-size: var(--text-xs); color: var(--neo-fg-2); }
+    .cor-vkeys span { display: inline-flex; align-items: center; gap: var(--space-1); }
+
+    .cor-vtools { display: flex; flex-direction: column; gap: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--neo-border); }
+    .cor-vtool { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+    .cor-vtool__name {
+      display: flex; align-items: center; gap: var(--space-1); padding: 0; border: 0; background: none;
+      font-size: var(--text-sm); font-weight: 600; line-height: 16px; white-space: nowrap; cursor: pointer; text-align: left;
+    }
+    .cor-vtool__name img { width: 16px; height: 16px; }
+    .cor-vtool__name .tot { font-weight: 400; color: var(--neo-fg-2); }
+    .cor-vtool__pills { display: flex; flex-wrap: wrap; gap: var(--space-2); padding-left: 20px; }
+    .cor-pill {
+      height: 22px; padding: var(--space-1) var(--space-2); border: 0; border-radius: 24px; cursor: pointer;
+      color: #fff; font-size: var(--text-xs); line-height: 14px; text-align: left; white-space: nowrap;
+      transition: opacity 160ms ease, filter 140ms ease;
+    }
+    .cor-pill:hover, .cor-pill:focus-visible { filter: brightness(1.1); }
+    .cor-pill--all  { background: var(--neo-link); }
+    .cor-pill--only { background: var(--cor-only); }
+    /* Pills don't take part in the linked hover: their per-tool counts don't match the total bar's. */
+    .cor-venn__side.has-hot .cor-vbar__seg:not(.is-hot) { opacity: .35; }
+
+    /* Prototype-only variant switcher — deliberately dark so it never reads as product UI. */
+    .cor-dev {
+      position: fixed; right: var(--space-6); bottom: var(--space-5); z-index: 100;
+      display: flex; align-items: center; gap: 2px; padding: var(--space-1);
+      background: var(--neo-fg-1); color: #fff; border-radius: var(--radius-pill);
+      box-shadow: var(--shadow-3); font-size: var(--text-xs);
+    }
+    .cor-dev .k { padding: 0 var(--space-2) 0 var(--space-3); color: var(--neo-fg-4); }
+    .cor-dev button {
+      border: 0; background: none; color: #fff; cursor: pointer;
+      padding: 6px var(--space-3); border-radius: var(--radius-pill); font-size: var(--text-xs);
+    }
+    .cor-dev button:hover { background: rgba(255,255,255,.12); }
+    .cor-dev button.active { background: #fff; color: var(--neo-fg-1); font-weight: 600; }
+    .cor-dev .sep { width: 1px; height: 16px; background: rgba(255,255,255,.2); margin: 0 var(--space-1); }
+  </style>
+</head>
+<body>
+<div class="neo-app">
+  <div class="neo-body">
+
+    <!-- ============ Left rail (Discrepancy Agent context) ============ -->
+    <aside class="neo-sidebar cor-rail">
+      <div class="cor-rail__brand">
+        <span class="neo-topbar__avatar" style="width:40px;height:40px;border-radius:var(--radius-lg);">
+          <img src="../img/NEO_Avatar.png" alt="">
+        </span>
+        <span class="txt">
+          <span class="t">DevAI NEO</span>
+          <span class="s">Network Intelligence Engine</span>
+        </span>
+        <span class="cor-rail__collapse" title="Collapse rail" aria-label="Collapse rail">
+          <img src="../img/Objects/LeftSidePanel.svg" width="14" height="14" alt="">
+        </span>
+      </div>
+
+      <button class="cor-env" title="Switch environment">
+        <span class="ic">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M4.6 11.5a2.8 2.8 0 0 1-.3-5.59A3.8 3.8 0 0 1 11.7 6.7a2.4 2.4 0 0 1-.3 4.8H4.6z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+            <circle cx="6" cy="13.4" r="1" fill="currentColor"/><circle cx="10" cy="13.4" r="1" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="txt">
+          <span class="k">Environment</span>
+          <span class="v">DevAI Demo (14 connects)</span>
+        </span>
+        <img src="../img/Controls/Arrow-down.svg" width="12" height="12" alt="">
+      </button>
+
+      <div class="cor-newchat">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        New chat
+      </div>
+
+      <div class="cor-rail__scroll">
+        <div class="cor-rail__section">Agents</div>
+        <div class="neo-sidebar__item" data-nav="discovery"><span class="ic">
+          <img src="../img/Objects/SpotlightSearch_03.svg" width="16" height="16" alt="">
+        </span><span>Discovery Agent</span></div>
+        <div class="neo-sidebar__item active" data-nav="discrepancy"><span class="ic">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 5h10M3 8h10M3 11h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </span><span>Discrepancy Agent</span></div>
+        <div class="neo-sidebar__item" data-nav="location"><span class="ic">
+          <img src="../img/Objects/Location.svg" width="16" height="16" alt="">
+        </span><span>Location View</span></div>
+
+        <div class="cor-rail__section">Insights</div>
+        <div class="neo-sidebar__item" data-nav="incident"><span class="ic"><img src="../img/Objects/IncidentCheck.svg" width="16" height="16" alt=""></span><span>Incident insights</span></div>
+        <div class="neo-sidebar__item" data-nav="ip-device"><span class="ic"><img src="../img/Objects/IP_Device.svg" width="16" height="16" alt=""></span><span>IP &amp; device insights</span></div>
+        <div class="neo-sidebar__item" data-nav="server-app"><span class="ic"><img src="../img/Objects/Server.svg" width="16" height="16" alt=""></span><span>Server &amp; application</span></div>
+        <div class="neo-sidebar__item" data-nav="jira"><span class="ic"><img src="../img/Sys/Jira_Outline.svg" width="16" height="16" alt=""></span><span>Jira Issue</span></div>
+        <div class="neo-sidebar__item" data-nav="zabbix"><span class="ic"><img src="../img/Sys/Zabbix_14x14_outline.svg" width="16" height="16" alt=""></span><span>Zabbix problems</span></div>
+        <div class="neo-sidebar__item" data-nav="ip-planning"><span class="ic"><img src="../img/Objects/IPAddressPlanning.svg" width="16" height="16" alt=""></span><span>IP Planning</span></div>
+
+        <div class="cor-rail__section">Working Topics</div>
+        <div class="neo-sidebar__item" data-nav="t1"><span>General knowledge</span></div>
+        <div class="neo-sidebar__item" data-nav="t2"><span>Outage incident</span></div>
+        <div class="neo-sidebar__item" data-nav="t3"><span>Planning &amp; architecture</span></div>
+        <div class="neo-sidebar__item" data-nav="t4"><span>Compliance review</span></div>
+
+        <div class="cor-rail__section">Recent Chats</div>
+        <div class="neo-sidebar__item" data-nav="c1"><span class="ic"><img src="../img/Objects/Histroy-clock.svg" width="14" height="14" alt=""></span><span>IP address' inquiry of 10.11.128.3</span></div>
+        <div class="neo-sidebar__item" data-nav="c2"><span class="ic"><img src="../img/Objects/Histroy-clock.svg" width="14" height="14" alt=""></span><span>Device check on Location JFK08</span></div>
+        <div class="neo-sidebar__item" data-nav="c3"><span class="ic"><img src="../img/Objects/Histroy-clock.svg" width="14" height="14" alt=""></span><span>Workflow review on discrepancies</span></div>
+      </div>
+
+      <div class="cor-rail__foot">
+        <span class="av">JZ</span>
+        <span class="txt">
+          <span class="t">Josephzou</span>
+          <span class="s">josephzou@dev_ai.com</span>
+        </span>
+        <span class="gear" title="Settings"><img src="../img/Controls/Settings.svg" width="16" height="16" alt="Settings"></span>
+      </div>
+    </aside>
+
+    <!-- ============ Workspace ============ -->
+    <main class="neo-main">
+
+      <div class="cor-head">
+        <button class="cor-back" data-nav="back">
+          <img src="../img/Controls/ArrowwithTail.svg" width="14" height="14" alt="">
+          Back
+        </button>
+        <div class="cor-profile">
+          <span class="cor-profile__label">Servers Profile:</span>
+          <span class="cor-chip"><img src="../img/Sys/SN_16x16_Disc.svg" alt="">ServiceNow</span>
+          <img src="../img/Controls/DoubleLink.svg" width="14" height="14" alt="compared with">
+          <span class="cor-chip"><img src="../img/Sys/VMW_16x16_Disc.svg" alt="">VMware vROps</span>
+          <button class="cor-switch" data-nav="switch-pair">
+            Switch
+            <svg class="cor-chev" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M10.13 6 7.26 8.87a.36.36 0 0 1-.52 0L3.87 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <button class="cor-ai" data-nav="ask-neo" title="Ask NEO about this view" aria-label="Ask NEO about this view">
+          <img src="../img/Objects/GenAI.svg" width="14" height="14" alt="">
+        </button>
+      </div>
+
+      <nav class="cor-tabs" role="tablist" aria-label="Servers profile views">
+        <button class="cor-tab" role="tab" data-nav="tab:stats">Stats</button>
+        <button class="cor-tab" role="tab" data-nav="tab:trends">Trends</button>
+        <button class="cor-tab" role="tab" data-nav="tab:insights">Insights</button>
+        <button class="cor-tab" role="tab" data-nav="tab:change">Change</button>
+        <button class="cor-tab active" role="tab" aria-selected="true">Correlation</button>
+        <button class="cor-tab" role="tab" data-nav="tab:risk">Risk alerts</button>
+      </nav>
+
+      <section id="corSection" aria-labelledby="corHeadline">
+        <h2 class="cor-headline" id="corHeadline"></h2>
+
+        <!-- Variant 4 only: Venn of the tools (primary, ~70 %) + notes (secondary, ~30 %). -->
+        <div class="cor-venn" id="venn">
+          <div class="cor-venn__fig" id="vennFig"></div>
+          <div class="cor-venn__side" id="vennSide"></div>
+        </div>
+
+        <!-- Overlap chart -->
+        <div class="cor-chart" id="chart" style="margin-top: var(--space-4);">
+          <div class="cor-wash" aria-hidden="true"></div>
+          <div class="cor-divider" aria-hidden="true"></div>
+
+          <div class="cor-chart__head" id="chartHead"></div>
+
+          <div class="cor-row cor-row--total" id="totalRow"></div>
+          <div class="cor-tools" id="toolRows" inert></div>
+
+          <button class="cor-more" id="moreBtn" aria-expanded="false" aria-controls="toolRows">
+            <span class="t"></span>
+            <svg class="cor-chev" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M10.13 6 7.26 8.87a.36.36 0 0 1-.52 0L3.87 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+
+          <!-- Variant 2 only: the breakdown, on the 1,100 segment's own x + scale -->
+          <div class="cor-row cor-row--breakdown" id="breakdownRow">
+            <div class="cor-zoom" aria-hidden="true"></div>
+            <div class="cor-bd-bg" aria-hidden="true"></div>
+            <span class="cor-row__label"><span id="breakdownLabel"></span><span class="cor-zoomnote" id="zoomNote"></span></span>
+            <div id="breakdownSlot"></div>
+          </div>
+        </div>
+
+        <div class="cor-funnel" aria-hidden="true"></div>
+
+        <!-- Correlation details -->
+        <div class="cor-details" id="details">
+          <div class="cor-details__title" id="detailsTitle"><span class="txt"></span></div>
+          <div class="cor-breakdown" id="breakdown">
+            <div class="cor-stack" id="stack" aria-hidden="true"></div>
+            <div class="cor-legend" id="legend"></div>
+          </div>
+          <div class="cor-table-wrap">
+            <div class="cor-table" role="table" aria-label="Correlation details">
+              <div class="cor-tr cor-thead" role="row" id="thead"></div>
+              <div id="tbody" role="rowgroup"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- Prototype-only: compare design variants -->
+<div class="cor-dev" role="group" aria-label="Design variant">
+  <span class="k">Variant</span>
+  <button data-variant="baseline">Baseline</button>
+  <button data-variant="aligned">2 · Aligned</button>
+  <button data-variant="select">3 · Selectable</button>
+  <button data-variant="venn">4 · Venn</button>
+  <span class="sep"></span>
+  <span class="k">Data</span>
+  <button data-scenario="typical" title="1,100 of 1,310 seen in all tools">Typical</button>
+  <button data-scenario="low" title="140 of 1,310 seen in all tools">Low overlap</button>
+  <button data-scenario="minimal" title="24 of 1,262 seen in all tools">Minimal</button>
+  <span class="sep"></span>
+  <button data-replay>Replay intro</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+/* ============================================================
+   Helpers
+   ============================================================ */
+const sum = (arr, f) => arr.reduce((n, x) => n + f(x), 0);
+const fmt = n => n.toLocaleString('en-US');
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const ROOT = document.documentElement;
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Split `total` into integers proportional to `weights` that add up exactly (largest remainder).
+function apportion(total, weights) {
+  const W = sum(weights, w => w);
+  const raw = weights.map(w => total * w / W);
+  const out = raw.map(Math.floor);
+  const left = total - sum(out, x => x);
+  raw.map((r, i) => [r - out[i], i]).sort((a, b) => b[0] - a[0])
+    .slice(0, left).forEach(([, i]) => out[i]++);
+  return out;
+}
+
+/* ============================================================
+   Mock dataset. BASE holds the shape of every breakdown (the
+   proportions); a SCENARIO sets the overlap numbers and every
+   breakdown is re-apportioned from BASE so all parts agree.
+   Field states: agree | disagree | missing | none
+   (missing = one tool has no value; none = no tool has a value).
+   ============================================================ */
+const TOOLS = [
+  // ring = the tool's outline + leader colour in the Venn variant (Figma strokes)
+  { id: 'servicenow', name: 'ServiceNow',   icon: '../img/Sys/SN_16x16_Disc.svg',  ring: '#62D84E' },
+  { id: 'vrops',      name: 'VMware vROps', icon: '../img/Sys/VMW_16x16_Disc.svg', ring: '#1A4791' }
+];
+
+const SCENARIOS = {
+  typical: { seenAll: 1100, tools: { servicenow: 1280, vrops: 1130 } },   // the Figma numbers
+  low:     { seenAll: 140,  tools: { servicenow: 1180, vrops: 270 } },
+  minimal: { seenAll: 24,   tools: { servicenow: 1200, vrops: 86 } }
+};
+
+const BASE = {
+  entity: 'servers',
+  fields: ['Host name', 'Serial number', 'MAC', 'IP address'],
+  statuses: [
+    {
+      key: 'confirmed', label: 'Confirmed', color: 'var(--cor-confirmed)',
+      summary: "The tools agree on the server's hostname and serial number. IP addresses can still differ.",
+      groups: [
+        { count: 420, fields: ['agree', 'agree', 'none', 'agree'] },
+        { count: 400, fields: ['agree', 'agree', 'none', 'disagree'] }
+      ]
+    },
+    {
+      key: 'fixed', label: 'Confirmed, with a fix', color: 'var(--cor-fixed)',
+      summary: 'Most values agree, but one tool reports a different or missing value.',
+      groups: [
+        { count: 100, fields: ['agree', 'agree', 'missing', 'agree'] },
+        { count: 60,  fields: ['disagree', 'agree', 'none', 'agree'] }
+      ]
+    },
+    {
+      key: 'review', label: 'Needs review', color: 'var(--cor-review)',
+      summary: 'Not enough evidence to be sure and the server needs a manual check.',
+      groups: [
+        { count: 55, fields: ['agree', 'missing', 'none', 'agree'] },
+        { count: 35, fields: ['missing', 'missing', 'agree', 'agree'] }
+      ]
+    },
+    {
+      key: 'unresolved', label: 'Unresolved', color: 'var(--cor-unresolved)',
+      summary: 'Some values agree, but a key identifier such as the serial number disagrees between tools.',
+      groups: [
+        { count: 18, fields: ['agree', 'disagree', 'missing', 'agree'] },
+        { count: 12, fields: ['disagree', 'disagree', 'none', 'disagree'] }
+      ]
+    }
+  ],
+  // Variant 3: what the "seen in one tool only" segment opens onto, keyed by tool id.
+  onlyBreakdown: {
+    servicenow: {
+      color: 'var(--cor-only)', action: g => `Review ${fmt(g[1].count)} retired records`,
+      summary: 'In the CMDB but never discovered by vROps, mostly physical or retired hosts.',
+      groups: [
+        { count: 120, note: 'Physical servers. vROps only monitors virtualised hosts.' },
+        { count: 45,  note: 'Status is "Retired" or "In stock" in ServiceNow.' },
+        { count: 15,  note: 'No hostname match. Possible naming drift between tools.' }
+      ]
+    },
+    vrops: {
+      color: '#98A0B8', action: g => `Add ${fmt(g[0].count)} to ServiceNow`,
+      summary: 'Discovered by vROps but missing from the CMDB.',
+      groups: [
+        { count: 22, note: 'Created in the last 30 days and not yet registered in ServiceNow.' },
+        { count: 8,  note: 'Powered-off VMs and templates.' }
+      ]
+    }
+  }
+};
+
+function buildData(scenarioKey) {
+  const sc = SCENARIOS[scenarioKey];
+  const seenAll = sc.seenAll;
+  const tools = TOOLS.map(t => ({ ...t, total: sc.tools[t.id], only: sc.tools[t.id] - seenAll }));
+  const onlyTotal = sum(tools, t => t.only);
+
+  // Statuses: spread seenAll over every sub-group at BASE's proportions, then regroup.
+  const counts = apportion(seenAll, BASE.statuses.flatMap(s => s.groups.map(g => g.count)));
+  let k = 0;
+  const statuses = BASE.statuses.map(s => {
+    const groups = s.groups.map(g => ({ ...g, count: counts[k++] })).filter(g => g.count > 0);
+    const count = sum(groups, g => g.count);
+    // A group is fixable if one tool is simply missing a value the other has.
+    const fixable = sum(groups.filter(g => g.fields.includes('missing')), g => g.count);
+    return { ...s, groups, count, action: fixable ? `Fix ${fmt(fixable)} missing values` : null };
+  }).filter(s => s.count > 0);
+
+  const onlyItems = tools.map(t => {
+    const b = BASE.onlyBreakdown[t.id];
+    const c = apportion(t.only, b.groups.map(g => g.count));
+    const groups = b.groups.map((g, i) => ({ ...g, count: c[i] }));
+    return { ...b, key: `${t.id}-only`, label: `${t.name} only`, count: t.only,
+             action: b.action(groups), groups: groups.filter(g => g.count > 0) };
+  }).filter(it => it.count > 0);
+
+  console.assert(sum(statuses, s => s.count) === seenAll, 'status counts ≠ seenAll');
+  return { entity: BASE.entity, fields: BASE.fields, seenAll, tools, onlyTotal,
+           total: seenAll + onlyTotal, statuses, onlyItems };
+}
+
+let D, SUBJECTS, SELECTION;
+
+function setData(scenarioKey) {
+  D = buildData(scenarioKey);
+
+  // What the lower analysis can be "about". Baseline + aligned only ever use `all`.
+  SUBJECTS = {
+    all: {
+      count: D.seenAll,
+      title: n => `Data correlation details of <span class="cor-num">${n}</span> ${D.entity} seen in all tools`,
+      heads: ['Correlation status', 'Server count', 'Summary', 'Action'],
+      items: D.statuses
+    },
+    only: {
+      count: D.onlyTotal,
+      title: n => `Analysis of <span class="cor-num">${n}</span> ${D.entity} seen in one tool only`,
+      heads: ['Seen only in', 'Server count', 'Likely reason', 'Action'],
+      items: D.onlyItems
+    }
+  };
+
+  // Selection geometry + tint per subject (variant 3). Geometry is in ratios of --seen-w.
+  SELECTION = {
+    all:  { '--sel-x-r': 0, '--sel-w-r': 1,
+            '--t-band': '#D6E4FF', '--t-body': '#EAF1FE', '--t-fade': '#F7FAFF', '--t-edge': '#DCE8FD' },
+    only: { '--sel-x-r': 1, '--sel-w-r': D.onlyTotal / D.seenAll,
+            '--t-band': '#E1E4EC', '--t-body': '#EEF0F4', '--t-fade': '#F8F9FB', '--t-edge': '#E3E6ED' }
+  };
+}
+
+// Prototype navigation stub (NEO convention): one place every "goes somewhere" action lands.
+function navigate(target, detail = {}) {
+  console.log('[navigate]', target, detail);
+}
+
+/* ---------- Inline icons ---------- */
+const CHEV = '<svg class="cor-chev" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M10.13 6 7.26 8.87a.36.36 0 0 1-.52 0L3.87 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ARROW_TAIL = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8.57 10.29 10.86 8 8.57 5.71M10.86 8H4.57" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const FIELD_GLYPH = {
+  agree:    '<svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4.5" fill="currentColor"/></svg>',
+  disagree: '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><circle cx="5" cy="5" r="4" stroke="currentColor"/><path d="M2.2 2.2l5.6 5.6" stroke="currentColor"/></svg>',
+  missing:  '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><circle cx="5" cy="5" r="4" stroke="currentColor" stroke-dasharray="2 1.6"/></svg>',
+  none:     '<span aria-hidden="true">--</span>'
+};
+const FIELD_WORD = { agree: 'Agree', disagree: 'Disagree', missing: 'Missing', none: 'None' };
+
+/* ============================================================
+   State
+   ============================================================ */
+const state = { variant: 'baseline', scenario: 'typical', subject: 'all', toolsOpen: false, open: new Set() };
+const tweens = new Map();   // one live tween per disclosure, killed on re-toggle
+let introTl = null, selectTl = null;
+
+/* ============================================================
+   Render — chart (top) and details (bottom) separately, so the
+   select variant can swap only the details.
+   ============================================================ */
+function renderChart() {
+  const n = D.tools.length;
+  const sel = state.variant === 'select';
+
+  $('#corHeadline').textContent =
+    `${fmt(D.total)} ${D.entity} identified and ${fmt(D.seenAll)} seen in all ${n} connected tools.`;
+  $('#moreBtn .t').textContent = `View details by ${n} connected tools`;
+
+  // In the select variant the column headers are the tabs of the master/detail pair.
+  // `.cnt` only shows when the seen segment is too short to carry its own number.
+  const head = (subject, html) => sel
+    ? `<button class="cor-colhead" data-subject="${subject}" aria-pressed="false">${html}</button>`
+    : `<span class="cor-colhead">${html}</span>`;
+  $('#chartHead').innerHTML = `<span></span>`
+    + head('all', `Seen in all tools<span class="cnt"> (${fmt(D.seenAll)})</span>`)
+    + head('only', 'Seen in one tool only');
+
+  $('#totalRow').innerHTML = `
+    <span class="cor-row__label">Total identified ${D.entity} (${fmt(D.total)}):</span>
+    <div class="cor-track">
+      <button class="cor-seg cor-seg--seen" style="--n:${D.seenAll}" data-subject="all" data-nav="list:seen-all"
+        aria-label="${fmt(D.seenAll)} ${D.entity} seen in all tools"><span class="n" data-count="${D.seenAll}">${fmt(D.seenAll)}</span></button>
+      <button class="cor-seg cor-seg--only" style="--n:${D.onlyTotal}" data-subject="only" data-nav="list:seen-one"
+        aria-label="${fmt(D.onlyTotal)} ${D.entity} seen in one tool only"><span class="n" data-count="${D.onlyTotal}">${fmt(D.onlyTotal)}</span></button>
+    </div>`;
+
+  $('#toolRows').innerHTML = D.tools.map(t => `
+    <div class="cor-row cor-row--tool">
+      <span class="cor-row__label"><img src="${t.icon}" alt=""><span>${t.name}<br>(${fmt(t.total)})</span></span>
+      <div class="cor-track">
+        <button class="cor-seg cor-seg--seen" style="--n:${D.seenAll}" data-subject="all" data-nav="list:${t.id}:seen-all"
+          aria-label="${t.name}: ${fmt(D.seenAll)} seen in all tools"><span class="n">${fmt(D.seenAll)}</span></button>
+        <button class="cor-seg cor-seg--only" style="--n:${t.only}" data-subject="only" data-tool="${t.id}" data-nav="list:${t.id}:only"
+          aria-label="${t.name}: ${fmt(t.only)} seen only here"></button>
+        <span class="cor-trail">${fmt(t.only)}</span>
+      </div>
+    </div>`).join('');
+
+  $('#breakdownLabel').textContent = `Correlation status (${fmt(D.seenAll)}):`;
+}
+
+function renderDetails(subjectKey) {
+  const S = SUBJECTS[subjectKey];
+  $('#detailsTitle .txt').innerHTML = S.title(fmt(S.count));
+  $('#thead').innerHTML = S.heads.map(h => `<span role="columnheader">${h}</span>`).join('');
+
+  $('#stack').innerHTML = S.items.map(s =>
+    `<div class="cor-stack__seg" data-key="${s.key}" style="--n:${s.count}; background:${s.color}"><span class="v">${fmt(s.count)}</span></div>`).join('');
+
+  $('#legend').innerHTML = S.items.map(s => `
+    <button class="cor-legend__item" data-key="${s.key}" aria-label="${s.label}: ${fmt(s.count)}, show details">
+      <span class="cor-sw" style="background:${s.color}"></span><span>${s.label}<span class="c">:<b data-count="${s.count}">${fmt(s.count)}</b></span></span>
+    </button>`).join('');
+
+  const subRowBody = g => g.fields
+    ? `<span class="cor-summary cor-fields" role="cell">${g.fields.map((st, fi) => `
+         <span class="cor-field ${st}"><b>${D.fields[fi]}:</b> ${FIELD_GLYPH[st]} ${FIELD_WORD[st]}</span>`).join('')}</span>`
+    : `<span class="cor-summary cor-note" role="cell" title="${g.note.replace(/"/g, '&quot;')}">${g.note}</span>`;
+
+  $('#tbody').innerHTML = S.items.map(s => `
+    <div class="cor-group" data-key="${s.key}">
+      <div class="cor-tr cor-tr--main" role="row">
+        <span class="cor-status" role="cell"><span class="cor-sw" style="background:${s.color}"></span>${s.label}</span>
+        <button class="cor-count" role="cell" data-nav="list:${s.key}">${fmt(s.count)}</button>
+        <span class="cor-summary" role="cell" title="${s.summary.replace(/"/g, '&quot;')}">${s.summary}</span>
+        <span class="cor-actions" role="cell">
+          ${s.action ? `<button class="cor-fix" data-nav="action:${s.key}">${s.action}<img src="../img/campaign/Arrow-Right.svg" alt=""></button>` : ''}
+          <button class="cor-toggle" aria-expanded="false" aria-controls="subs-${s.key}">
+            <span class="t">Show details</span>${CHEV}
+          </button>
+        </span>
+      </div>
+      <div class="cor-subs" id="subs-${s.key}" role="rowgroup" inert>
+        ${s.groups.map((g, i) => `
+          <div class="cor-tr cor-tr--sub" role="row" data-nav="detail:${s.key}:${i}">
+            <span role="cell"></span>
+            <span class="cor-subcount" role="cell">${fmt(g.count)}</span>
+            ${subRowBody(g)}
+            <span class="cor-actions" role="cell">
+              <button class="cor-view">View details ${ARROW_TAIL}</button>
+            </span>
+          </div>`).join('')}
+      </div>
+    </div>`).join('');
+
+  state.open.clear();
+  requestAnimationFrame(() => { markTight(); placeWashBottom(); });
+}
+
+/* ============================================================
+   Layout — one scale (--u, px per server) anchored on the TOTAL,
+   so a small overlap really does produce a short segment.
+   ============================================================ */
+const TRACK_MAX = 572;   // Figma: 480 (1,100) + 91 (210) for 1,310 servers
+const BD_MIN = 440;      // aligned variant: narrowest readable breakdown
+const NARROW_W = 260;    // below this the seen column can't hold its heading/link
+let lastChartW = 0;
+
+function fitChart() {
+  const chart = $('#chart');
+  const w = chart.clientWidth;
+  if (w !== lastChartW) {
+    lastChartW = w;
+    const track = Math.round(Math.max(280, Math.min(TRACK_MAX, (w - 120) * 0.74)));
+    const u = track / D.total;
+    const seen = u * D.seenAll;
+    // Aligned variant: keep the breakdown on the segment's left edge, but never narrower
+    // than BD_MIN — when the segment is shorter than that, it's enlarged and says so.
+    const bd = Math.max(seen, Math.min(BD_MIN, w - 120));
+    const zoom = bd / seen;
+    ROOT.style.setProperty('--u', u + 'px');
+    ROOT.style.setProperty('--seen-w', seen + 'px');
+    ROOT.style.setProperty('--bd-w', bd + 'px');
+    $('#corSection').classList.toggle('is-zoomed', zoom > 1.01);
+    $('#zoomNote').textContent = `Enlarged ×${zoom < 10 ? zoom.toFixed(1) : Math.round(zoom)} to fit`;
+    markTight();
+  }
+  placeWashBottom();
+}
+new ResizeObserver(fitChart).observe($('#chart'));
+
+// Hide a number that wouldn't fit its segment; the seen-in-all heading then carries the count.
+function markTight() {
+  $$('#chart .cor-seg').forEach(seg => {
+    const n = $('.n', seg);
+    if (!n) return;
+    seg.classList.remove('is-tight');
+    seg.classList.toggle('is-tight', seg.offsetWidth < n.scrollWidth + 16);
+  });
+  const seenSeg = $('#totalRow .cor-seg--seen');
+  $('#chart').classList.toggle('seen-tight', seenSeg.classList.contains('is-tight'));
+  // Narrower than the disclosure link ("View details by N connected tools" ≈ 220px) → narrow layout.
+  $('#chart').classList.toggle('is-narrow', seenSeg.offsetWidth < NARROW_W);
+  $$('#stack .cor-stack__seg').forEach(seg => {
+    const v = $('.v', seg);
+    seg.classList.toggle('is-tight', seg.clientWidth < v.scrollWidth + 12);
+  });
+}
+
+// Aligned variant: the column wash stops where the zoom connector above the breakdown begins.
+// Measured from the chart's bottom, so it stays put while the tool rows animate open.
+function placeWashBottom() {
+  if (state.variant !== 'aligned') return;
+  const chart = $('#chart'), row = $('#breakdownRow');
+  const gap = parseFloat(getComputedStyle(row).marginTop);
+  ROOT.style.setProperty('--wash-bottom', (chart.clientHeight - row.offsetTop + gap) + 'px');
+}
+
+/* ============================================================
+   Disclosures
+   ============================================================ */
+function disclose(el, open, animate, onOpen) {
+  tweens.get(el)?.kill();
+  el.inert = !open;
+  if (!animate || REDUCED) {
+    gsap.set(el, { height: open ? 'auto' : 0 });
+    return;
+  }
+  const tl = gsap.timeline();
+  if (open) {
+    tl.fromTo(el, { height: el.offsetHeight }, { height: 'auto', duration: 0.42, ease: 'power2.inOut' });
+    onOpen?.(tl);
+  } else {
+    tl.to(el, { height: 0, duration: 0.32, ease: 'power2.inOut' });
+  }
+  tweens.set(el, tl);
+}
+
+function setToolsOpen(open, animate = true) {
+  state.toolsOpen = open;
+  const btn = $('#moreBtn');
+  btn.classList.toggle('is-open', open);
+  btn.setAttribute('aria-expanded', open);
+  $('.t', btn).textContent = open ? 'Show less' : `View details by ${D.tools.length} connected tools`;
+
+  disclose($('#toolRows'), open, animate, tl => {
+    // Bars draw left→right one tool at a time, labels slide in with them.
+    tl.fromTo($$('#toolRows .cor-track'),
+        { clipPath: 'inset(0 100% 0 0)' },
+        { clipPath: 'inset(0 0% 0 0)', duration: 0.6, stagger: 0.12, ease: 'power2.out', clearProps: 'clipPath' }, 0.18)
+      .fromTo($$('#toolRows .cor-row__label'),
+        { autoAlpha: 0, x: -6 }, { autoAlpha: 1, x: 0, duration: 0.3, stagger: 0.12 }, 0.18);
+  });
+}
+
+function setRowOpen(key, open, animate = true) {
+  const group = $(`.cor-group[data-key="${key}"]`);
+  if (!group) return;
+  const btn = $('.cor-toggle', group);
+  open ? state.open.add(key) : state.open.delete(key);
+  group.classList.toggle('is-open', open);
+  btn.classList.toggle('is-open', open);
+  btn.setAttribute('aria-expanded', open);
+  $('.t', btn).textContent = open ? 'Hide details' : 'Show details';
+
+  disclose($('.cor-subs', group), open, animate, tl => {
+    tl.fromTo($$('.cor-tr--sub', group),
+      { autoAlpha: 0, y: -4 }, { autoAlpha: 1, y: 0, duration: 0.28, stagger: 0.07, ease: 'power2.out' }, 0.12);
+  });
+}
+
+/* ============================================================
+   Variant 3 — selecting what the lower analysis is about
+   ============================================================ */
+function syncSelection() {
+  $$('#chartHead [data-subject], #totalRow [data-subject]').forEach(el => {
+    const on = el.dataset.subject === state.subject;
+    el.classList.toggle('is-selected', on);
+    if (el.matches('.cor-colhead')) el.setAttribute('aria-pressed', on);
+  });
+  $('#corSection').classList.toggle('is-subject-only', state.subject === 'only');
+}
+
+function selectionVars(subject) {
+  // The "only" bar can be narrower than its column label, so the wash keeps a minimum width.
+  const label = $('#chartHead .cor-colhead:last-child');
+  const min = subject === 'only' && label ? label.offsetWidth + 8 : 0;
+  return { ...SELECTION[subject], '--sel-min': min + 'px' };
+}
+
+function selectSubject(subject, { animate = true, then } = {}) {
+  if (subject === state.subject) { then?.(); return; }
+  state.subject = subject;
+  syncSelection();
+  const vars = selectionVars(subject);
+  selectTl?.kill();
+
+  if (!animate || REDUCED) {
+    gsap.set(ROOT, vars);
+    renderDetails(subject);
+    then?.();
+    return;
+  }
+  const swap = ['#detailsTitle .txt', '#breakdown', '.cor-table-wrap'];
+  selectTl = gsap.timeline()
+    // Wash + funnel slide across to the chosen segment and re-tint…
+    .to(ROOT, { ...vars, duration: 0.6, ease: 'power3.inOut' }, 0)
+    // …while the analysis underneath fades out, swaps, and draws back in.
+    .to(swap, { autoAlpha: 0, y: 6, duration: 0.18, ease: 'power1.in' }, 0)
+    .add(() => renderDetails(subject))
+    .to(swap, { autoAlpha: 1, y: 0, duration: 0.3, ease: 'power2.out', stagger: 0.05 }, 0.32)
+    .fromTo('#stack', { clipPath: 'inset(0 100% 0 0)' },
+      { clipPath: 'inset(0 0% 0 0)', duration: 0.6, ease: 'power2.inOut', clearProps: 'clipPath' }, 0.32)
+    .add(() => gsap.from($$('.cor-tr--main'), { autoAlpha: 0, x: -6, duration: 0.25, stagger: 0.05 }), 0.4)
+    .add(() => then?.());
+}
+
+/* ============================================================
+   Variant 4 — venn. Two circles sized by area (area ∝ server
+   count); the lens is the servers seen in all tools, each crescent
+   the servers only that tool has. Laid out in px from the data.
+   ============================================================ */
+const VENN_R = 171;                    // Figma: radius of the larger circle
+const VENN_MIN_CRESCENT = [71, 27];    // Figma crescent widths (left, right): floors so small sets stay visible
+const VENN_MAX_SCALE = 1.15;           // the figure may grow past Figma size to fill its 70 % column
+let vennGeo = null, lastVennW = 0, vennStale = false;   // stale: fonts arrived mid-intro, re-measure after it
+
+const measureCtx = document.createElement('canvas').getContext('2d');
+function textW(s) {
+  measureCtx.font = `600 14px ${getComputedStyle(document.body).fontFamily}`;
+  return Math.ceil(measureCtx.measureText(s).width);
+}
+
+// Area of the overlap of two circles r1, r2 whose centres are d apart.
+function lensArea(r1, r2, d) {
+  if (d >= r1 + r2) return 0;
+  if (d <= Math.abs(r1 - r2)) return Math.PI * Math.min(r1, r2) ** 2;
+  const a1 = Math.acos((d * d + r1 * r1 - r2 * r2) / (2 * d * r1));
+  const a2 = Math.acos((d * d + r2 * r2 - r1 * r1) / (2 * d * r2));
+  return r1 * r1 * a1 + r2 * r2 * a2 - 0.5 * Math.sqrt((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2));
+}
+
+// Centre distance whose overlap has the given area (the lens shrinks as d grows, so bisect).
+function solveDistance(r1, r2, area) {
+  let lo = Math.abs(r1 - r2), hi = r1 + r2;
+  if (area >= lensArea(r1, r2, lo) - 1e-6) return lo;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (lensArea(r1, r2, mid) > area) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+// Side panel: the secondary notes. Same vocabulary as the other variants
+// ("seen in all tools", "seen in one tool only", "<tool> only").
+function renderVenn() {
+  $('#vennSide').innerHTML = `
+    <div class="cor-vsum">
+      <div class="cor-vsum__title">Total identified ${D.entity} (${fmt(D.total)})</div>
+      <div class="cor-vbar" id="vennBar">
+        <button class="cor-vbar__seg cor-vbar__seg--all" style="--n:${D.seenAll}" data-vk="all" data-nav="list:seen-all"
+          aria-label="${fmt(D.seenAll)} ${D.entity} seen in all tools"><span class="n" data-count="${D.seenAll}">${fmt(D.seenAll)}</span></button>
+        <button class="cor-vbar__seg cor-vbar__seg--only" style="--n:${D.onlyTotal}" data-vk="only" data-nav="list:seen-one"
+          aria-label="${fmt(D.onlyTotal)} ${D.entity} seen in one tool only"><span class="n" data-count="${D.onlyTotal}">${fmt(D.onlyTotal)}</span></button>
+      </div>
+      <div class="cor-vkeys">
+        <span><i class="cor-sw" style="background:var(--neo-link)"></i>Seen in all tools</span>
+        <span><i class="cor-sw" style="background:var(--cor-only)"></i>Seen in one tool only</span>
+      </div>
+    </div>
+    <div class="cor-vtools">
+      ${D.tools.map(t => `
+        <div class="cor-vtool">
+          <button class="cor-vtool__name" data-ring="${t.id}" data-nav="tool:${t.id}">
+            <img src="${t.icon}" alt=""><span class="nm">${t.name}</span><span class="tot">(${fmt(t.total)})</span></button>
+          <div class="cor-vtool__pills">
+            <button class="cor-pill cor-pill--all" data-nav="list:${t.id}:seen-all"
+              aria-label="${t.name}: ${fmt(D.seenAll)} seen in all tools">Seen in all tools: ${fmt(D.seenAll)}</button>
+            <button class="cor-pill cor-pill--only" data-nav="list:${t.id}:only"
+              aria-label="${t.name}: ${fmt(t.only)} seen only here">${t.name} only: ${fmt(t.only)}</button>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+function layoutVenn(force = false) {
+  const fig = $('#vennFig');
+  const W = fig.clientWidth;
+  if (!W || (!force && W === lastVennW)) return;
+  lastVennW = W;
+  const [A, B] = D.tools;
+
+  // 1. Area-true geometry: area = π k² × count, the larger circle at VENN_R.
+  const k = VENN_R / Math.sqrt(Math.max(A.total, B.total));
+  let r1 = k * Math.sqrt(A.total), r2 = k * Math.sqrt(B.total);
+  let d = solveDistance(r1, r2, Math.PI * k * k * D.seenAll);
+
+  // 2. Crescent widths along the centre line, floored, then turned back into r2 + d.
+  //    With the Figma numbers this gives exactly the Figma shapes (r2 148.5, d 48.5).
+  let L = r1 - r2 + d, R = r2 - r1 + d;
+  if (A.only > 0) L = Math.max(L, VENN_MIN_CRESCENT[0]);
+  if (B.only > 0) R = Math.max(R, VENN_MIN_CRESCENT[1]);
+  d = (L + R) / 2;
+  r2 = r1 - (L - R) / 2;
+
+  // 3. Labels sit inside their area when they fit, else outside in dark text (Figma does this for the
+  //    thin right crescent). Two lines each: what it is, then the count.
+  const KEY_ALL = 'Seen in all tools', keyOnly = t => `${t.name} only`;
+  const wA = Math.max(textW(keyOnly(A)), textW(fmt(A.only)));
+  const wB = Math.max(textW(keyOnly(B)), textW(fmt(B.only)));
+  const wM = Math.max(textW(KEY_ALL), textW(fmt(D.seenAll)));
+  const padL = A.only && L < wA ? wA + 9 : 0;
+  const padR = B.only && R < wB + 8 ? wB + 9 : 0;
+
+  // 4. Scale to the column (up to VENN_MAX_SCALE; labels keep their size), then centre in it.
+  const span = r1 + Math.max(r1, d + r2);
+  const s = Math.min(VENN_MAX_SCALE, (W - padL - padR) / span);
+  r1 *= s; r2 *= s; d *= s; L *= s; R *= s;
+  const x0 = Math.max(0, (W - padL - padR - span * s) / 2);
+  const cx1 = x0 + padL + r1, cx2 = cx1 + d, cy = Math.max(r1, r2);
+  vennGeo = { r1, r2, d, cx1, cx2, cy };
+
+  const half = (x, cx, r) => Math.sqrt(Math.max(0, r * r - (x - cx) ** 2));
+  const lensL = Math.max(cx1 - r1, cx2 - r2), lensR = Math.min(cx1 + r1, cx2 + r2);
+  const hasLens = D.seenAll > 0 && lensR > lensL;
+  const mx = hasLens ? (lensL + lensR) / 2 : (cx1 + r1 + cx2 - r2) / 2;
+  const bottom = cy + Math.max(r1, r2);
+  const labelTop = bottom + 44, leadEnd = labelTop - 16, H = labelTop + 36;
+  const ax = cx1 - 0.54 * r1, bx = cx2 + 0.47 * r2;   // leader x positions (Figma: 79, 289)
+
+  const two = (x, y, anchor, out, vk, key, n) => `
+    <text class="vn-label${out ? ' is-out' : ''}" data-vk="${vk}" text-anchor="${anchor}" y="${y}">
+      <tspan x="${x}">${key}</tspan><tspan x="${x}" dy="18" data-count="${n}">${fmt(n)}</tspan></text>`;
+  const labelA = !A.only ? '' : L >= wA
+    ? two(cx1 - r1 + 4, cy - 4, 'start', false, `${A.id}-only`, keyOnly(A), A.only)
+    : two(cx1 - r1 - 9, cy - 4, 'end', true, `${A.id}-only`, keyOnly(A), A.only);
+  const labelB = !B.only ? '' : R >= wB + 8
+    ? two(lensR + 4, cy - 4, 'start', false, `${B.id}-only`, keyOnly(B), B.only)
+    : two(cx2 + r2 + 9, cy - 4, 'start', true, `${B.id}-only`, keyOnly(B), B.only);
+  const mIn = hasLens && lensR - lensL >= wM + 12;
+  const labelM = !D.seenAll ? '' : mIn
+    ? two(mx, cy - 4, 'middle', false, 'all', KEY_ALL, D.seenAll)
+    : two(mx - 8, bottom + 20, 'end', true, 'all', KEY_ALL, D.seenAll);
+
+  const leader = (x, y1, y2, color, cls = '', w = 1) =>
+    `<line class="vn-leader ${cls}" x1="${x}" x2="${x}" y1="${y1}" y2="${y2}" stroke="${color}" stroke-width="${w}"/>`;
+  const toolLabel = (t, x) => `
+    <button class="cor-venn__tool" data-ring="${t.id}" data-nav="tool:${t.id}" style="left:${x}px; top:${labelTop}px">
+      <img src="${t.icon}" alt=""><span><span class="nm">${t.name}</span><br>(${fmt(t.total)})</span></button>`;
+
+  fig.style.height = H + 'px';
+  fig.innerHTML = `
+    <svg width="${W}" height="${H}" role="img"
+      aria-label="${A.name} ${fmt(A.total)} and ${B.name} ${fmt(B.total)}: ${fmt(D.seenAll)} seen in all tools, ${fmt(A.only)} ${A.name} only, ${fmt(B.only)} ${B.name} only">
+      <defs><clipPath id="vennClipA"><circle class="vn-geo-a"/></clipPath></defs>
+      <circle class="vn-reg vn-only vn-geo-a" data-vk="${A.id}-only" data-nav="list:${A.id}:only"/>
+      <circle class="vn-reg vn-only vn-geo-b" data-vk="${B.id}-only" data-nav="list:${B.id}:only"/>
+      <circle class="vn-reg vn-lens vn-geo-b" data-vk="all" data-nav="list:seen-all" clip-path="url(#vennClipA)"/>
+      <circle class="vn-ring vn-geo-a" data-ring="${A.id}" stroke="${A.ring}"/>
+      <circle class="vn-ring vn-geo-b" data-ring="${B.id}" stroke="${B.ring}"/>
+      ${A.only ? leader(ax, cy + half(ax, cx1, r1), leadEnd, A.ring) : ''}
+      ${leader(bx, cy + half(bx, cx2, r2), leadEnd, B.ring)}
+      ${hasLens ? leader(mx, cy + Math.min(half(mx, cx1, r1), half(mx, cx2, r2)), H, 'var(--neo-link)', 'vn-leader--mapped', 2) : ''}
+      ${labelM}${labelA}${labelB}
+    </svg>
+    ${toolLabel(A, ax - 37)}${toolLabel(B, bx - 28)}`;
+
+  drawVenn(1);
+  // The funnel's apex sits on the lens's leader line.
+  const off = fig.getBoundingClientRect().left - $('.cor-funnel').getBoundingClientRect().left;
+  ROOT.style.setProperty('--apex-x', off + mx + 'px');
+
+  // A bar segment too narrow for its number drops it (the aria-label keeps it).
+  $$('#vennBar .cor-vbar__seg').forEach(seg => {
+    seg.classList.remove('is-tight');
+    seg.classList.toggle('is-tight', $('.n', seg).scrollWidth > seg.clientWidth - 12);
+  });
+}
+// Until the intro has finished, don't rebuild the figure under it. (isActive() is false until the
+// timeline's first tick, and fonts.ready can resolve before that.)
+const introRunning = () => !!introTl && introTl.progress() < 1;
+new ResizeObserver(() => { if (state.variant === 'venn' && !introRunning()) layoutVenn(); }).observe($('#vennFig'));
+
+// p = 0 → circles shrunk and just touching; p = 1 → final layout. The union stays centred.
+function drawVenn(p) {
+  const G = vennGeo;
+  if (!G) return;
+  const g = 0.55 + 0.45 * p;
+  const dd = G.r1 + G.r2 + (G.d - G.r1 - G.r2) * p;
+  const left = G.cx1 - G.r1, right = Math.max(G.cx1 + G.r1, G.cx2 + G.r2);
+  const span = G.r1 + Math.max(G.r1, dd + G.r2);
+  const c1 = (left + right) / 2 - g * span / 2 + g * G.r1, c2 = c1 + g * dd;
+  const set = (sel, cx, r) => $$(sel).forEach(c => {
+    c.setAttribute('cx', cx); c.setAttribute('cy', G.cy);
+    c.setAttribute('r', Math.max(0, c.classList.contains('vn-ring') ? r - 0.5 : r));   // Figma strokes sit inside
+  });
+  set('#vennFig .vn-geo-a', c1, G.r1 * g);
+  set('#vennFig .vn-geo-b', c2, G.r2 * g);
+}
+
+// Hover keys: 'all' = lens, '<tool>-only' = a crescent, 'only' = both crescents, 'tool:<id>' = a whole circle.
+const vennKeys = vk => vk === 'only' ? D.tools.map(t => `${t.id}-only`)
+  : vk.startsWith('tool:') ? ['all', `${vk.slice(5)}-only`] : [vk];
+
+// Hover stays inside the area it starts in: the figure and the side notes each light up their own
+// parts only, so either can later carry its own tooltip without the other reacting.
+function focusVenn(vk, area) {
+  $$('#vennFig, #vennSide').forEach(a => {
+    const on = !!vk && a === area;
+    a.classList.toggle('has-hot', on);
+    const keys = on ? vennKeys(vk) : [];
+    $$('[data-vk]', a).forEach(el =>
+      el.classList.toggle('is-hot', on && vennKeys(el.dataset.vk).some(k => keys.includes(k))));
+    // Outlines and tool names: a tool is hot if the hovered thing lies inside its circle.
+    $$('[data-ring]', a).forEach(el => {
+      const id = el.dataset.ring;
+      el.classList.toggle('is-hot', on && ['all', 'only', `tool:${id}`, `${id}-only`].includes(vk));
+    });
+  });
+}
+
+/* ============================================================
+   Cross-highlight: legend ↔ stacked bar ↔ table row
+   ============================================================ */
+function focusStatus(key) {
+  $$('#stack .cor-stack__seg, #legend .cor-legend__item').forEach(el =>
+    el.classList.toggle('is-dim', !!key && el.dataset.key !== key));
+  $$('.cor-group').forEach(g => g.classList.toggle('is-focus', g.dataset.key === key));
+}
+
+function revealStatus(key) {
+  if (!state.open.has(key)) setRowOpen(key, true);
+  const group = $(`.cor-group[data-key="${key}"]`);
+  // Wait for the disclosure to settle before scrolling, so the target position is final.
+  gsap.delayedCall(REDUCED ? 0 : 0.45, () => group?.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'nearest' }));
+}
+
+/* ============================================================
+   Wiring (delegated, so re-renders need no re-binding)
+   ============================================================ */
+function wire() {
+  $('#moreBtn').addEventListener('click', () => setToolsOpen(!state.toolsOpen));
+
+  document.addEventListener('click', e => {
+    const toggle = e.target.closest('.cor-toggle');
+    if (toggle) {
+      const key = toggle.closest('.cor-group').dataset.key;
+      return setRowOpen(key, !state.open.has(key));
+    }
+    const legend = e.target.closest('.cor-legend__item, .cor-stack__seg');
+    if (legend) return revealStatus(legend.dataset.key);
+
+    // Variant 3: bar segments and column headers select instead of navigating.
+    const pick = state.variant === 'select' && e.target.closest('#chart [data-subject]');
+    if (pick) {
+      const tool = pick.dataset.tool;
+      return selectSubject(pick.dataset.subject, { then: tool ? () => revealStatus(`${tool}-only`) : null });
+    }
+
+    const view = e.target.closest('.cor-view');
+    const nav = e.target.closest('[data-nav]');
+    if (nav) navigate(nav.dataset.nav, view ? { via: 'view-details' } : {});
+  });
+
+  // Hover/focus anywhere tied to a status lights up the matching legend, segment and row.
+  const statusOf = el => el?.closest('[data-key]')?.dataset.key ?? null;
+  const section = $('#corSection');
+  section.addEventListener('pointerover', e => focusStatus(statusOf(e.target)));
+  section.addEventListener('pointerleave', () => focusStatus(null));
+  section.addEventListener('focusin', e => focusStatus(statusOf(e.target)));
+  section.addEventListener('focusout', () => focusStatus(null));
+
+  // Venn: hovering a part lights up the parts that mean the same servers, within its own area only.
+  const onVenn = el => {
+    const t = el?.closest('#venn [data-vk], #venn [data-ring]');
+    focusVenn(t ? (t.dataset.vk ?? `tool:${t.dataset.ring}`) : null, t?.closest('#vennFig, #vennSide'));
+  };
+  section.addEventListener('pointerover', e => onVenn(e.target));
+  section.addEventListener('pointerleave', () => onVenn(null));
+  section.addEventListener('focusin', e => onVenn(e.target));
+  section.addEventListener('focusout', () => onVenn(null));
+
+  // Prototype switcher: variant, data scenario, replay.
+  const restart = () => { boot(); if (!REDUCED) introTl = intro(); };
+  $$('.cor-dev [data-variant]').forEach(b => b.addEventListener('click', () => { state.variant = b.dataset.variant; restart(); }));
+  $$('.cor-dev [data-scenario]').forEach(b => b.addEventListener('click', () => { state.scenario = b.dataset.scenario; restart(); }));
+  $('.cor-dev [data-replay]').addEventListener('click', restart);
+}
+
+/* ============================================================
+   Intro — one timeline, top to bottom, following the data flow:
+   total → split → (funnel | drop) → breakdown → table.
+   ============================================================ */
+function countUp(els) {
+  const tl = gsap.timeline();
+  els.forEach(el => {
+    const end = +el.dataset.count, o = { v: 0 };
+    tl.to(o, { v: end, duration: 0.9, ease: 'power2.out', onUpdate: () => { el.textContent = fmt(Math.round(o.v)); } }, 0);
+  });
+  return tl;
+}
+
+// Variant 2: a copy of the seen-in-all segment falls onto the breakdown row and splits into
+// the statuses — same object, so "this breakdown is that bar" needs no explaining. When the
+// segment is short, the copy also widens on the way down: that's the enlargement, shown.
+function addDrop(tl) {
+  const chart = $('#chart');
+  const c = chart.getBoundingClientRect();
+  const from = $('#totalRow .cor-seg--seen').getBoundingClientRect();
+  const to = $('#stack').getBoundingClientRect();
+  const ghost = document.createElement('div');
+  ghost.className = 'cor-ghost';
+  Object.assign(ghost.style, {
+    left: from.left - c.left + 'px', top: from.top - c.top + 'px',
+    width: from.width + 'px', height: from.height + 'px', visibility: 'hidden'
+  });
+  chart.appendChild(ghost);
+
+  tl.set(ghost, { autoAlpha: 0.9 })
+    .to(ghost, { top: to.top - c.top, width: to.width, height: to.height, borderRadius: 4, duration: 0.65, ease: 'power2.inOut' })
+    .from(['#breakdownRow .cor-zoom', '#breakdownRow .cor-bd-bg'], { autoAlpha: 0, duration: 0.35 }, '<0.2')
+    .from('#breakdownRow .cor-row__label', { autoAlpha: 0, x: -6, duration: 0.3 }, '<0.1')
+    .fromTo('#stack', { autoAlpha: 0, gap: 0 }, { autoAlpha: 1, gap: 2, duration: 0.35, ease: 'power2.out' })
+    .to(ghost, { autoAlpha: 0, duration: 0.25, onComplete: () => ghost.remove() }, '<')
+    // opacity, not autoAlpha: inline visibility would override the .is-tight rule that hides labels that don't fit.
+    .from('#stack .cor-stack__seg .v', { opacity: 0, y: 4, duration: 0.25, stagger: 0.06, clearProps: 'opacity,transform' }, '<0.1');
+}
+
+// Variant 4: the two tool circles slide together and the lens appears where they overlap;
+// meanwhile the summary bar draws in on the right. Then labels, leader lines, and finally
+// the lens leader runs down into the funnel.
+function addVennIntro(tl) {
+  const vp = { p: 0 };
+  drawVenn(0);
+  tl.addLabel('merge', '-=0.25')
+    .from('#vennFig .vn-reg, #vennFig .vn-ring', { autoAlpha: 0, duration: 0.35 }, 'merge')
+    .to(vp, { p: 1, duration: 1.2, ease: 'power3.inOut', onUpdate: () => drawVenn(vp.p) }, 'merge')
+    .fromTo('#vennBar', { clipPath: 'inset(0 100% 0 0)' },
+      { clipPath: 'inset(0 0% 0 0)', duration: 0.9, ease: 'power2.inOut', clearProps: 'clipPath' }, 'merge+=0.2')
+    .add(countUp($$('#vennBar [data-count]')), '<')
+    .from('.cor-vsum__title, .cor-vkeys, .cor-vtool', { autoAlpha: 0, x: -6, duration: 0.35, stagger: 0.1 }, 'merge+=0.4')
+    .from('#vennFig .vn-label', { autoAlpha: 0, duration: 0.35, stagger: 0.08 }, 'merge+=1.05')
+    .add(countUp($$('#vennFig [data-count]')), '<')
+    .from('#vennFig .vn-leader:not(.vn-leader--mapped)',
+      { attr: { y2: (i, el) => el.getAttribute('y1') }, duration: 0.4, ease: 'power2.out', stagger: 0.08 }, '<0.1')
+    // clearProps: the hover dimming must not be overridden by a leftover inline opacity.
+    .from('#vennFig .cor-venn__tool', { autoAlpha: 0, y: 4, duration: 0.3, stagger: 0.08, clearProps: 'opacity,visibility,transform' }, '<0.2')
+    .from('#vennFig .vn-leader--mapped',
+      { attr: { y2: (i, el) => el.getAttribute('y1') }, duration: 0.45, ease: 'power2.in' }, '-=0.1');
+}
+
+function intro() {
+  const v = state.variant;
+  const section = $('#corSection');
+  section.classList.add('is-intro');
+  const tl = gsap.timeline({ defaults: { ease: 'power3.out' }, onComplete: () => {
+    section.classList.remove('is-intro');
+    if (vennStale && state.variant === 'venn') { vennStale = false; layoutVenn(true); }
+  } });
+  tl.from('.cor-headline', { autoAlpha: 0, y: 8, duration: 0.5 });
+  if (v === 'venn') addVennIntro(tl);
+  else tl.from('.cor-wash', { autoAlpha: 0, duration: 0.5 }, '-=0.25')
+    .from('#chartHead .cor-colhead', { autoAlpha: 0, y: 4, duration: 0.35, stagger: 0.08 }, '<')
+    .from('#totalRow .cor-row__label', { autoAlpha: 0, x: -6, duration: 0.35 }, '<')
+    .fromTo('#totalRow .cor-track',
+      { clipPath: 'inset(0 100% 0 0)' },
+      { clipPath: 'inset(0 0% 0 0)', duration: 0.9, ease: 'power2.inOut', clearProps: 'clipPath' }, '<0.1')
+    .add(countUp($$('#totalRow [data-count]')), '<')
+    .from('.cor-divider', { scaleY: 0, transformOrigin: '50% 0%', duration: 0.5, ease: 'power2.out' }, '-=0.35')
+    .from('#moreBtn', { autoAlpha: 0, duration: 0.3 }, '<0.2');
+
+  if (v === 'aligned') {
+    addDrop(tl);
+    tl.from('.cor-legend__item', { autoAlpha: 0, y: 4, duration: 0.3, stagger: 0.08 }, '<')
+      .add(countUp($$('#legend [data-count]')), '<')
+      .from('.cor-details__title', { autoAlpha: 0, y: 6, duration: 0.35 }, '-=0.2');
+  } else {
+    tl.from('.cor-funnel', { scaleY: 0, transformOrigin: '50% 0%', autoAlpha: 0, duration: 0.45, ease: 'power2.out' }, '-=0.1')
+      .from('.cor-details__title', { autoAlpha: 0, y: -6, duration: 0.35 }, '-=0.1')
+      .fromTo('#stack',
+        { clipPath: 'inset(0 100% 0 0)' },
+        { clipPath: 'inset(0 0% 0 0)', duration: 0.9, ease: 'power2.inOut', clearProps: 'clipPath' }, '<')
+      .from('.cor-legend__item', { autoAlpha: 0, y: 4, duration: 0.3, stagger: 0.09 }, '<0.3')
+      .add(countUp($$('#legend [data-count]')), '<');
+  }
+
+  tl.from('.cor-table', { autoAlpha: 0, y: 8, duration: 0.4 }, '-=0.5')
+    .from('.cor-tr--main', { autoAlpha: 0, x: -6, duration: 0.3, stagger: 0.06 }, '<0.1');
+  return tl;
+}
+
+/* ============================================================
+   Boot / switch — rebuilds from a clean slate for state.variant
+   and state.scenario
+   ============================================================ */
+function boot() {
+  introTl?.progress(1).kill();
+  selectTl?.progress(1).kill();
+  tweens.forEach(t => t.progress(1).kill());
+  tweens.clear();
+  $$('.cor-ghost').forEach(g => g.remove());
+
+  if (!['aligned', 'select', 'venn'].includes(state.variant)) state.variant = 'baseline';
+  if (!SCENARIOS[state.scenario]) state.scenario = 'typical';
+  state.subject = 'all';
+  setData(state.scenario);
+  $('#corSection').className = `v-${state.variant}`;
+
+  // The breakdown (stack + legend) lives in the chart for "aligned", under the funnel otherwise.
+  if (state.variant === 'aligned') $('#breakdownSlot').appendChild($('#breakdown'));
+  else $('#details').insertBefore($('#breakdown'), $('#details .cor-table-wrap'));
+
+  renderChart();
+  renderDetails('all');
+  if (state.variant === 'venn') { renderVenn(); layoutVenn(true); }
+  syncSelection();
+  setToolsOpen(false, false);
+  lastChartW = 0;
+  fitChart();
+  gsap.set(ROOT, selectionVars('all'));
+
+  $$('.cor-dev [data-variant]').forEach(b => b.classList.toggle('active', b.dataset.variant === state.variant));
+  $$('.cor-dev [data-scenario]').forEach(b => b.classList.toggle('active', b.dataset.scenario === state.scenario));
+  const p = new URLSearchParams();
+  p.set('variant', state.variant);
+  if (state.scenario !== 'typical') p.set('data', state.scenario);
+  history.replaceState(null, '', '#' + p.toString());
+}
+
+wire();
+
+// #variant=baseline|aligned|select · #data=typical|low|minimal
+// #state=1|2|3 jumps to a Figma frame · #subject=only (select variant)
+const params = new URLSearchParams(location.hash.slice(1));
+const frame = +params.get('state') || 0;
+const subject = params.get('subject');
+state.variant = params.get('variant') || 'baseline';
+state.scenario = params.get('data') || 'typical';
+boot();
+document.fonts?.ready.then(() => {
+  lastChartW = 0; fitChart();
+  // Label widths were measured before the web font arrived: re-measure, unless the intro is drawing.
+  if (state.variant !== 'venn') return;
+  if (introRunning()) vennStale = true; else layoutVenn(true);
+});
+if (frame || subject) {
+  if (subject === 'only' && state.variant === 'select') selectSubject('only', { animate: false });
+  if (frame >= 2) setToolsOpen(true, false);
+  if (frame >= 3) setRowOpen(state.subject === 'only' ? D.onlyItems[0].key : 'confirmed', true, false);
+} else if (!REDUCED) {
+  introTl = intro();
+}
+</script>
+</body>
+</html>
