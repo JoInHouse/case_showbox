@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>View &amp; view filter — DevAI NEO</title>
+  <!--
+    DevAI NEO — Discrepancy Agent, Servers Profile › Stats tab.
+    Interactive demo of ONE component, the "Select view" control and its
+    view filter, moving through the three states in the Figma section
+    DevAI_TechBuddy_PoC › "DevAI App - enhancements - Dec 22th, 2026"
+    (111479:146496):
+
+      1 · Default               — view selector + funnel toggle, no filter bar.
+      2 · Filter toggle on      — funnel turns solid indigo on a light-blue square,
+                                  the filter bar (chips, Clear all, Add filter,
+                                  Advanced filter editor) opens under the toolbar.
+      3 · After filter changed  — the view becomes "(modified)" (label keeps its
+                                  default text style), indigo border, solid count badge, a dot on the
+                                  funnel, plus "Default" and "Save this view". A yellow balloon tip
+                                  ("The list is reflecting your customised filter settings.")
+                                  points at the funnel until closed or the view is reset.
+
+    Everything else (rail, stats, table) is context so the control sits in its
+    real place. Dropdowns are deliberately minimal. The count is worked out
+    from the filter values (each option has a weight), so every change moves
+    the number and the table.
+
+    The dark pill at the bottom shows which state you're in. Click a step to
+    jump to it, or "Play walkthrough" to have a cursor go through the flow.
+    #state=1|2|3 opens a state directly. GSAP via CDN, no build step.
+  -->
+  <link rel="stylesheet" href="../css/tokens.css">
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <style>
+    /* ============================================================
+       Page-scoped styles. Values come from the Figma frames; the
+       colours map onto tokens.css (neo-indigo #6271EB, indigo-hair
+       #BABEE3, indigo-light-100 #ECF0FC, apricot #FEE9E1, danger #E95F35).
+       ============================================================ */
+    :root {
+      --vf-apricot: #FEE9E1;
+      --vf-head:    var(--neo-indigo-light-200);  /* table group header (bluetone) */
+      --vf-head-2:  #EEF4FF;                      /* table sub-header */
+      --vf-name-h:  #E7E4F6;                      /* server-name column header */
+      --vf-sync:    #E3FBEF;                      /* "In sync" stat card */
+      --vf-tip-bg:  #FFE67B;                      /* balloon tip yellow (Figma) */
+      --vf-ease:    cubic-bezier(.2, .7, .2, 1);
+      --vf-demo-h:  56px;                         /* strip kept free for the demo pill */
+    }
+
+    html, body { height: 100%; overflow: hidden; }
+    body { background: var(--neo-app-bg); }
+    .neo-app { padding-top: var(--space-3); }
+    button { font: inherit; color: inherit; }
+
+    /* ---------- Left rail (same shell as discrepancy-comparison) ---------- */
+    .vf-rail {
+      padding: var(--space-3) var(--space-2); gap: var(--space-1); overflow: hidden;
+      height: calc(100vh - var(--space-6) - var(--vf-demo-h));
+      position: sticky; top: var(--space-3); align-self: start;
+    }
+    .vf-rail__brand { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2) var(--space-3); }
+    .vf-rail__brand .txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .vf-rail__brand .txt .t { font-weight: 700; font-size: var(--text-sm); color: var(--neo-fg-1); line-height: var(--lh-tight); }
+    .vf-rail__brand .txt .s { font-size: var(--text-xs); color: var(--neo-fg-3); line-height: var(--lh-tight); }
+    .vf-rail__collapse { margin-left: auto; width: 20px; height: 20px; display: grid; place-items: center; cursor: pointer; border-radius: var(--radius-sm); }
+    .vf-rail__collapse:hover { background: var(--neo-bg-2); }
+    .vf-newchat {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
+      font-size: var(--text-sm); font-weight: 600; color: var(--neo-fg-1);
+      cursor: pointer; margin-bottom: var(--space-1);
+    }
+    .vf-newchat:hover { background: var(--neo-bg-2); }
+    .vf-rail__section { font-size: var(--text-xs); color: var(--neo-fg-4); font-weight: 600; padding: var(--space-3) var(--space-2) var(--space-1); letter-spacing: .02em; }
+    .vf-newchat + .vf-rail__scroll > .vf-rail__section:first-child { padding-top: 0; }
+    .vf-rail__scroll { overflow-y: auto; flex: 1; min-height: 0; margin-right: calc(var(--space-1) * -1); padding-right: var(--space-1); }
+    .vf-rail__scroll .neo-sidebar__item { height: 28px; padding: 0 10px; margin: 0; }
+    .neo-sidebar__item .ic { flex: 0 0 16px; width: 16px; height: 16px; display: grid; place-items: center; color: currentColor; }
+    .neo-sidebar__item .ic img, .neo-sidebar__item .ic svg { display: block; }
+    .neo-sidebar__item.active .ic { color: #fff; }
+    .vf-rail__foot { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-2) var(--space-1); border-top: 1px solid var(--neo-indigo-100); margin-top: var(--space-2); }
+    .vf-rail__foot .av { width: 32px; height: 32px; border-radius: var(--radius-pill); flex-shrink: 0; background: var(--neo-indigo); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: var(--text-xs); }
+    .vf-rail__foot .txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .vf-rail__foot .txt .t { font-size: var(--text-sm); font-weight: 600; color: var(--neo-fg-1); line-height: var(--lh-tight); }
+    .vf-rail__foot .txt .s { font-size: var(--text-xs); color: var(--neo-fg-3); line-height: var(--lh-tight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .vf-rail__foot .gear { margin-left: auto; cursor: pointer; display: grid; place-items: center; }
+
+    /* ---------- Workspace: fixed cap on top, table scrolls, pagination pinned ---------- */
+    .neo-main {
+      display: flex; flex-direction: column; gap: var(--space-3);
+      padding: var(--space-4);
+      height: calc(100vh - var(--space-6) - var(--vf-demo-h));
+      position: sticky; top: var(--space-3);
+      overflow: hidden;
+    }
+    .vf-cap { display: flex; flex-direction: column; gap: var(--space-3); flex-shrink: 0; position: relative; }
+    .vf-rule { height: 1px; background: var(--neo-indigo-200); flex-shrink: 0; }
+
+    /* Header: Back · Servers Profile: [SN] ⟷ [vROps] Switch ⌄ ··· Summarize */
+    .vf-head { display: flex; align-items: center; gap: var(--space-5); }
+    .vf-back {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      height: 26px; padding: var(--space-1) var(--space-2);
+      border: 1px solid var(--neo-fg-5); border-radius: var(--radius-sm);
+      background: var(--neo-surface); font-size: var(--text-xs); cursor: pointer;
+    }
+    .vf-back:hover { background: var(--neo-bg-2); }
+    .vf-back img { transform: scaleX(-1); }
+    .vf-profile { display: flex; align-items: center; gap: var(--space-1); }
+    .vf-profile__label { font-size: var(--text-md); font-weight: 600; margin-right: 2px; }
+    .vf-src {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      padding: var(--space-1) var(--space-2);
+      background: var(--neo-indigo-light-200); border: 1px solid var(--neo-indigo-100);
+      border-radius: 24px; font-size: var(--text-xs); line-height: 16px; white-space: nowrap;
+    }
+    .vf-src img { width: 16px; height: 16px; }
+    .vf-switch {
+      display: inline-flex; align-items: center; gap: 2px;
+      padding: var(--space-1); border: 0; background: none; border-radius: 24px;
+      color: var(--neo-indigo); font-size: var(--text-sm); line-height: 20px; cursor: pointer;
+    }
+    .vf-switch:hover { background: var(--neo-indigo-50); }
+    .vf-summarize {
+      margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2);
+      padding: 4px var(--space-3); border-radius: 17px; cursor: pointer; font-size: var(--text-sm);
+      border: 1px solid var(--neo-indigo-hair);
+      background: linear-gradient(-79deg, rgba(8,118,245,.105) 1%, rgba(213,173,253,.15) 93%);
+      transition: box-shadow 160ms ease;
+    }
+    .vf-summarize:hover { box-shadow: var(--shadow-2); }
+
+    .vf-about {
+      display: flex; align-items: center; gap: var(--space-4);
+      height: 28px; padding: 0 var(--space-2);
+      background: var(--neo-bg); border-radius: var(--radius-sm);
+      font-size: var(--text-xs); color: var(--neo-fg-3);
+    }
+    .vf-about .lead { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--neo-fg-1); }
+    .vf-about b { color: var(--neo-fg-1); font-weight: 600; }
+    .vf-about a { color: var(--neo-indigo); font-size: var(--text-sm); cursor: pointer; }
+
+    /* Underline tabs */
+    .vf-tabs { display: flex; gap: var(--space-6); height: 24px; }
+    .vf-tab {
+      position: relative; padding: 0 0 6px; border: 0; background: none;
+      font-size: var(--text-sm); line-height: 18px; cursor: pointer;
+    }
+    .vf-tab::after { content: ''; position: absolute; left: -2px; right: -2px; bottom: 0; height: 3px; border-radius: var(--radius-xs); background: transparent; transition: background 140ms ease; }
+    .vf-tab:hover::after { background: var(--neo-indigo-200); }
+    .vf-tab.active { font-weight: 600; }
+    .vf-tab.active::after { background: var(--neo-link); }
+
+    /* Stats block */
+    .vf-stats { border: 1px solid var(--neo-indigo-100); border-radius: var(--radius-md); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); }
+    .vf-stats__title { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-sm); font-weight: 600; }
+    .vf-stats__title span { display: inline-flex; align-items: center; gap: var(--space-1); }
+    .vf-stats__title img { width: 14px; height: 14px; }
+    .vf-stats__title a { font-weight: 400; color: var(--neo-indigo); cursor: pointer; font-size: var(--text-sm); }
+    .vf-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-2); }
+    .vf-card {
+      border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3) var(--space-3);
+      background: var(--neo-bg-2); cursor: pointer; text-align: left; border: 1px solid transparent;
+      display: flex; flex-direction: column; gap: 2px; min-height: 80px;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .vf-card:hover { border-color: var(--neo-indigo-hair); }
+    .vf-card.is-current { border-color: var(--neo-indigo); box-shadow: var(--shadow-1); }
+    .vf-card .k { font-size: var(--text-sm); color: var(--neo-fg-2); display: inline-flex; align-items: center; gap: var(--space-1); }
+    .vf-card .k img { width: 14px; height: 14px; }
+    .vf-card .n { font-size: var(--text-2xl); line-height: 1.1; color: var(--neo-fg-1); }
+    .vf-card .s { font-size: var(--text-xs); color: var(--neo-fg-2); }
+    .vf-card.sync { background: var(--vf-sync); }
+    .vf-card.disc { background: var(--neo-pink-2); }
+    .vf-compare { font-size: var(--text-xs); color: var(--neo-fg-1); display: flex; gap: var(--space-4); align-items: center; }
+    .vf-compare b { font-weight: 600; }
+    .vf-compare .up { color: var(--neo-danger); }
+    .vf-compare .ok { color: var(--neo-success-2); }
+    .vf-compare a { color: var(--neo-indigo); cursor: pointer; }
+
+    /* ============================================================
+       THE COMPONENT — Select view + view filter
+       ============================================================ */
+    .vf-controls { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); }
+    .vf-viewgroup { display: flex; align-items: flex-end; gap: var(--space-2); position: relative; }
+    .vf-viewcol { display: flex; flex-direction: column; gap: 2px; }
+    .vf-viewcol > .lbl { font-size: var(--text-sm); color: var(--neo-fg-1); }
+
+    .vf-viewsel {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      padding: 8px 8px 8px 12px; border-radius: var(--radius-sm);
+      background: var(--neo-bg-2); border: 1px solid var(--neo-indigo-hair);
+      position: relative;
+      transition: background-color 260ms var(--vf-ease), border-color 260ms var(--vf-ease);
+    }
+    /* The name + count + chevron is the dropdown trigger; the funnel is its own button. */
+    .vf-viewsel__trigger {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      border: 0; background: none; padding: 0; cursor: pointer;
+      font-size: var(--text-sm); font-weight: 600; color: var(--neo-fg-1);
+      transition: color 260ms var(--vf-ease);
+    }
+    .vf-viewsel__name { white-space: nowrap; display: inline-flex; align-items: center; }
+    /* "(modified)" grows in rather than popping, so the layout change reads as one motion. */
+    .vf-viewsel__mod {
+      display: block; overflow: hidden; white-space: nowrap;
+      max-width: 0; opacity: 0;
+      transition: max-width 320ms var(--vf-ease), opacity 200ms ease;
+    }
+    .vf-viewsel__badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 0 6px; border-radius: 12px; min-width: 24px;
+      font-size: var(--text-xs); font-weight: 600; line-height: 20px;
+      background: var(--neo-surface); border: 1px solid var(--neo-indigo-hair); color: var(--neo-fg-1);
+      font-variant-numeric: tabular-nums;
+      transition: background-color 260ms var(--vf-ease), color 260ms var(--vf-ease), border-color 260ms var(--vf-ease);
+    }
+    .vf-chev { width: 14px; height: 14px; color: var(--neo-fg-2); transition: transform 200ms ease; }
+    .vf-viewsel__trigger[aria-expanded="true"] .vf-chev { transform: rotate(180deg); }
+    .vf-viewsel__pipe { color: var(--neo-indigo-100); font-weight: 600; font-size: var(--text-sm); }
+
+    .vf-funnel {
+      position: relative; width: 20px; height: 20px; border-radius: var(--radius-sm);
+      display: grid; place-items: center; border: 0; padding: 0; cursor: pointer;
+      background: transparent; color: var(--neo-fg-2);
+      transition: background-color 200ms ease, color 200ms ease;
+    }
+    .vf-funnel:hover { background: var(--neo-indigo-100); }
+    .vf-funnel svg path { fill: transparent; transition: fill 260ms ease; }
+    .vf-funnel .dot {
+      position: absolute; top: 2px; right: 1px; width: 4px; height: 4px; border-radius: 50%;
+      background: var(--neo-danger); transform: scale(0);
+    }
+    .vf-funnel:focus-visible, .vf-viewsel__trigger:focus-visible { outline: none; box-shadow: var(--shadow-focus); border-radius: var(--radius-sm); }
+
+    /* State 2 — filter toggle on: light-blue square, solid indigo funnel (no outline). */
+    .vf-viewsel.is-open .vf-funnel { background: var(--neo-link-bg); color: var(--neo-indigo); }
+    .vf-viewsel.is-open .vf-funnel svg path { fill: var(--neo-indigo); stroke: transparent; }
+
+    /* State 3 — after filter changed: the whole selector takes the indigo "modified" skin. */
+    .vf-viewsel.is-modified { background: var(--neo-indigo-light-100); border-color: var(--neo-indigo); }
+    .vf-viewsel.is-modified .vf-viewsel__mod { max-width: 90px; opacity: 1; }
+    .vf-viewsel.is-modified .vf-viewsel__badge { background: var(--neo-indigo); border-color: var(--neo-indigo); color: #fff; }
+    .vf-viewsel.is-modified:not(.is-open) .vf-funnel svg path { fill: var(--vf-apricot); }
+
+    /* Default · Save this view — only exist while modified. */
+    .vf-viewlinks[hidden] { display: none; }
+    .vf-viewlinks { display: flex; gap: var(--space-2); padding-bottom: 6px; position: relative; }
+    .vf-viewlinks button {
+      border: 0; background: none; padding: 0; cursor: pointer;
+      color: var(--neo-indigo); font-size: var(--text-sm); line-height: 20px;
+    }
+    .vf-viewlinks button:hover { text-decoration: underline; }
+
+    /* Balloon tip (state 3) — once the user changes the filters, a yellow note in the
+       "Select view:" row points down at the funnel. Its pointer (--tip-x) is kept on the
+       funnel by placeTip(). Stays until closed, or until the view is back to its defaults. */
+    .vf-viewcol { position: relative; }
+    .vf-viewcol > .lbl { align-self: flex-start; }   /* so its width is the text's (the tip sits after it) */
+    .vf-tip {
+      position: absolute; z-index: 5; top: -2px; left: 79px; --tip-x: 194px;
+      display: flex; align-items: center; gap: 4px; padding: 2px 4px;
+      background: var(--vf-tip-bg); border-radius: 16px;
+      filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .15));
+      font-size: var(--text-sm); line-height: 18px; color: var(--neo-fg-2); white-space: nowrap;
+      visibility: hidden; opacity: 0;
+    }
+    /* Pointer: a 12px square turned 45°, tucked under the text (z-index -1 inside the filter's stacking context). */
+    .vf-tip::before {
+      content: ''; position: absolute; z-index: -1; left: var(--tip-x); top: 12px;
+      width: 12px; height: 12px; margin-left: -6px;
+      background: var(--vf-tip-bg); transform: rotate(45deg);
+    }
+    .vf-tip img { display: block; }
+    .vf-tip__close {
+      width: 14px; height: 14px; margin-left: 4px; border: 0; padding: 0; background: none;
+      display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+    }
+    .vf-tip__close:hover { background: rgba(6, 0, 26, .1); }
+    .vf-tip__close:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+
+    /* Right-hand table actions */
+    .vf-actions { display: flex; gap: var(--space-2); align-items: center; }
+    .vf-btn {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      height: 28px; padding: 4px 8px; border-radius: var(--radius-sm);
+      border: 1px solid var(--neo-indigo-hair); background: var(--neo-surface);
+      font-size: var(--text-xs); cursor: pointer; white-space: nowrap;
+    }
+    .vf-btn:hover { background: var(--neo-bg-2); }
+    .vf-btn .muted { color: var(--neo-fg-3); }
+    .vf-btn.icon { width: 28px; padding: 0; justify-content: center; }
+
+    /* Filter bar (state 2) — height animated by GSAP from 0. */
+    /* Own layer above the table (its sticky header is z-index 3), so chip dropdowns sit on top. */
+    .vf-filterbar { overflow: hidden; height: 0; flex-shrink: 0; position: relative; z-index: 10; --notch-x: 270px; }
+
+    /* Visual hints tying the bar to its toggle (state 2):
+       • notch     — the panel points up at the funnel, like a popover anchored to it;
+       • panel     — same indigo family as the active funnel, so they read as a pair.
+       No hover effects on the funnel or the panel while the bar is open. */
+    .vf-notch {
+      position: absolute; z-index: 1; top: 0; left: var(--notch-x);
+      width: 14px; height: 8px; margin-left: -7px; overflow: visible;
+    }
+    .vf-notch .fill { fill: var(--neo-indigo-light-100); }
+    .vf-notch .edge { fill: none; stroke: var(--neo-indigo-hair); stroke-linejoin: round; }
+    .vf-filterbar__panel {
+      margin-top: 7px; display: flex; align-items: center; gap: var(--space-2);
+      padding: 6px var(--space-2); border-radius: var(--radius-md);
+      background: var(--neo-indigo-light-100); border: 1px solid var(--neo-indigo-hair);
+    }
+    .vf-filterbar__lead { flex-shrink: 0; align-self: flex-start; line-height: 24px; font-size: var(--text-xs); color: var(--neo-fg-2); white-space: nowrap; }
+    .vf-filterbar__inner { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; flex: 1; min-width: 0; }
+    /* × at the far end: an obvious way out once the filters are set (the funnel alone is easy to miss). */
+    .vf-filterbar__close {
+      flex-shrink: 0; align-self: flex-start; width: 20px; height: 24px; margin-right: -4px; border: 0; padding: 0; background: none;
+      display: grid; place-items: center; border-radius: var(--radius-sm); cursor: pointer;
+    }
+    .vf-filterbar__close:hover { background: var(--neo-indigo-100); }
+    .vf-filterbar__close:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+    .vf-filterbar__close img { display: block; }
+    .vf-chip {
+      display: inline-flex; align-items: center; gap: 6px; position: relative;
+      height: 24px; padding: 0 4px 0 8px; border-radius: var(--radius-pill);
+      border: 1px solid var(--neo-indigo-100); background: var(--neo-surface);
+      font-size: var(--text-xs); color: var(--neo-fg-1); cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+    .vf-chip:hover, .vf-chip.is-open { background: var(--neo-indigo-50); border-color: var(--neo-indigo-hair); }
+    .vf-chip.is-changed { border-color: var(--neo-indigo); }
+    .vf-chip .n {
+      color: var(--neo-link); background: var(--neo-link-bg); border-radius: var(--radius-pill);
+      padding: 0 6px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums;
+    }
+    .vf-chip .x { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 50%; color: var(--neo-fg-2); }
+    .vf-chip .x:hover { background: var(--neo-indigo-100); color: var(--neo-fg-1); }
+    .vf-link {
+      border: 0; background: none; padding: 0 4px; cursor: pointer;
+      font-size: var(--text-xs); color: var(--neo-link); display: inline-flex; align-items: center; gap: 4px;
+    }
+    .vf-link:hover { text-decoration: underline; }
+    .vf-link.adv { color: var(--neo-indigo); margin-left: var(--space-3); }
+
+    /* Minimal popovers */
+    .vf-pop {
+      position: absolute; z-index: 50; top: calc(100% + 6px); left: 0; min-width: 200px;
+      background: var(--neo-surface); border: 1px solid var(--neo-indigo-100);
+      border-radius: var(--radius-md); box-shadow: var(--shadow-3); padding: var(--space-1);
+      font-size: var(--text-xs); font-weight: 400; color: var(--neo-fg-1); cursor: default;
+    }
+    .vf-pop[hidden] { display: none; }
+    .vf-pop__item {
+      display: flex; align-items: center; gap: var(--space-2);
+      padding: 6px var(--space-2); border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap;
+    }
+    .vf-pop__item:hover { background: var(--neo-indigo-50); }
+    .vf-pop__item.is-current { font-weight: 600; color: var(--neo-indigo); }
+    .vf-pop__item .cnt { margin-left: auto; color: var(--neo-fg-3); font-variant-numeric: tabular-nums; }
+    .vf-pop__item input { accent-color: var(--neo-indigo); margin: 0; }
+    .vf-pop__head { padding: 6px var(--space-2) 4px; color: var(--neo-fg-3); font-size: 11px; }
+    .vf-pop__sep { height: 1px; background: var(--neo-border); margin: 4px 0; }
+    .vf-save { padding: var(--space-3); width: 260px; display: flex; flex-direction: column; gap: var(--space-2); }
+    .vf-save label { font-size: var(--text-xs); color: var(--neo-fg-2); }
+    .vf-save input {
+      height: 28px; padding: 0 var(--space-2); border: 1px solid var(--neo-indigo-hair);
+      border-radius: var(--radius-sm); font: inherit; font-size: var(--text-xs);
+    }
+    .vf-save input:focus { outline: none; border-color: var(--neo-indigo); box-shadow: var(--shadow-focus); }
+    .vf-save .row { display: flex; justify-content: flex-end; gap: var(--space-2); }
+    .vf-save .primary { background: var(--neo-indigo); border-color: var(--neo-indigo); color: #fff; }
+    .vf-save .primary:hover { background: var(--neo-indigo-600); }
+
+    /* ---------- Table ---------- */
+    .vf-tablewrap {
+      flex: 1; min-height: 0; overflow: auto; position: relative;
+      border: 1px solid var(--neo-indigo-hair); border-radius: var(--radius-md);
+    }
+    .vf-table { border-collapse: separate; border-spacing: 0; font-size: var(--text-xs); min-width: 100%; }
+    .vf-table th, .vf-table td { white-space: nowrap; text-align: left; }
+    .vf-table thead th { position: sticky; z-index: 3; font-weight: 600; color: var(--neo-fg-1); }
+    .vf-table thead tr:first-child th { top: 0; height: 26px; background: var(--vf-head); padding: 0 8px; vertical-align: bottom; }
+    .vf-table thead tr:nth-child(2) th { top: 26px; height: 20px; background: var(--vf-head); padding: 0 8px 4px; font-weight: 400; color: var(--neo-fg-2); border-bottom: 1px solid var(--neo-indigo-hair); }
+    .vf-table thead th.name { background: var(--vf-name-h); left: 0; z-index: 4; vertical-align: middle; min-width: 140px; }
+    .vf-table th.grp { border-left: 1px solid var(--neo-indigo-hair); }
+    .vf-table th.grp .gh { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+    .vf-table th.grp .gh svg { color: var(--neo-fg-2); flex-shrink: 0; }
+    .vf-table th.sub { display: table-cell; }
+    .vf-table th.sub span { display: inline-flex; align-items: center; gap: 4px; }
+    .vf-table th.sub img { width: 12px; height: 12px; }
+    .vf-table th.sub.first { border-left: 1px solid var(--neo-indigo-hair); }
+    .vf-table td { padding: 0 8px; height: 26px; border-bottom: 1px solid var(--neo-border); max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+    .vf-table td.name { font-weight: 600; position: sticky; left: 0; background: var(--neo-surface); z-index: 1; }
+    .vf-table td.first { border-left: 1px solid var(--neo-indigo-hair); }
+    .vf-table td.sub2 { border-left: 1px solid var(--neo-border); }
+    .vf-table td.na { color: var(--neo-fg-3); }
+    .vf-table tbody tr.diff td { background: var(--neo-pink-2); }
+    .vf-table tbody tr:hover td { background: var(--neo-bg-3); }
+    .vf-table tbody tr.diff:hover td { background: var(--neo-pink); }
+    .vf-empty { padding: var(--space-12) var(--space-4); text-align: center; color: var(--neo-fg-3); font-size: var(--text-sm); }
+    .vf-empty img { width: 64px; display: block; margin: 0 auto var(--space-2); opacity: .8; }
+
+    /* Pagination */
+    .vf-pager { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; font-size: var(--text-xs); }
+    .vf-pager .nav { border: 0; background: none; color: var(--neo-fg-3); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; padding: 4px 8px; }
+    .vf-pager .nav:hover { color: var(--neo-fg-1); }
+    .vf-pager .nums { display: flex; gap: var(--space-2); align-items: center; color: var(--neo-fg-2); }
+    .vf-pager .nums span { min-width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; padding: 0 4px; font-variant-numeric: tabular-nums; }
+    .vf-pager .nums span.active { background: var(--neo-indigo-50); color: var(--neo-fg-1); font-weight: 600; }
+
+    /* ---------- Demo chrome: state stepper + walkthrough cursor + toast ---------- */
+    .vf-demo {
+      position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 200;
+      display: flex; align-items: center; gap: 2px; padding: 4px;
+      background: rgba(6, 0, 26, .86); color: #fff; border-radius: var(--radius-pill);
+      box-shadow: var(--shadow-3); font-size: var(--text-xs); backdrop-filter: blur(6px);
+    }
+    .vf-demo .ttl { padding: 0 var(--space-3) 0 var(--space-3); color: rgba(255,255,255,.6); }
+    .vf-demo button {
+      border: 0; background: transparent; color: rgba(255,255,255,.85); cursor: pointer;
+      padding: 6px 12px; border-radius: var(--radius-pill); display: inline-flex; align-items: center; gap: 6px;
+      transition: background-color 160ms ease, color 160ms ease;
+    }
+    .vf-demo button:hover { background: rgba(255,255,255,.12); }
+    .vf-demo button .i {
+      width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+      border: 1px solid rgba(255,255,255,.4); font-size: 10px; font-weight: 700; line-height: 1;
+    }
+    .vf-demo button.active { background: #fff; color: var(--neo-fg-1); font-weight: 600; }
+    .vf-demo button.active .i { background: var(--neo-indigo); border-color: var(--neo-indigo); color: #fff; }
+    .vf-demo .sep { width: 1px; height: 16px; background: rgba(255,255,255,.2); margin: 0 var(--space-1); }
+    .vf-demo .play.is-playing { color: var(--neo-warning); }
+
+    .vf-caption {
+      position: fixed; left: 50%; bottom: 62px; transform: translateX(-50%); z-index: 200;
+      background: var(--neo-surface); color: var(--neo-fg-1); border: 1px solid var(--neo-indigo-100);
+      box-shadow: var(--shadow-3); border-radius: var(--radius-md);
+      padding: 8px 14px; font-size: var(--text-sm); opacity: 0; pointer-events: none; white-space: nowrap;
+    }
+    .vf-caption b { color: var(--neo-indigo); }
+
+    .vf-cursor { position: fixed; left: 0; top: 0; z-index: 300; pointer-events: none; opacity: 0; }
+    .vf-cursor svg { display: block; filter: drop-shadow(0 2px 3px rgba(6,0,26,.3)); }
+    .vf-ripple {
+      position: fixed; z-index: 299; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%;
+      border: 2px solid var(--neo-indigo); pointer-events: none;
+    }
+
+    .vf-toast {
+      position: fixed; top: 22px; left: 50%; transform: translateX(-50%); z-index: 250;
+      background: var(--neo-fg-1); color: #fff; padding: 8px 14px; border-radius: var(--radius-md);
+      font-size: var(--text-xs); opacity: 0; pointer-events: none; box-shadow: var(--shadow-3);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0ms !important; }
+    }
+  </style>
+</head>
+<body>
+<div class="neo-app">
+  <div class="neo-body">
+
+    <!-- ============ Left rail ============ -->
+    <aside class="neo-sidebar vf-rail">
+      <div class="vf-rail__brand">
+        <span class="neo-topbar__avatar" style="width:40px;height:40px;border-radius:var(--radius-lg);">
+          <img src="../img/NEO_Avatar.png" alt="">
+        </span>
+        <span class="txt"><span class="t">DevAI NEO</span><span class="s">Network Intelligence Engine</span></span>
+        <span class="vf-rail__collapse" title="Collapse rail"><img src="../img/Objects/LeftSidePanel.svg" width="14" height="14" alt=""></span>
+      </div>
+      <div class="vf-newchat">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        New chat
+      </div>
+      <div class="vf-rail__scroll">
+        <div class="vf-rail__section">Agents</div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/SpotlightSearch_03.svg" width="16" height="16" alt=""></span><span>Discovery Agent</span></div>
+        <div class="neo-sidebar__item active"><span class="ic"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 5h10M3 8h10M3 11h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><span>Discrepancy Agent</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/Location.svg" width="16" height="16" alt=""></span><span>Location View</span></div>
+        <div class="vf-rail__section">Insights</div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/IncidentCheck.svg" width="16" height="16" alt=""></span><span>Incident insights</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/IP_Device.svg" width="16" height="16" alt=""></span><span>IP &amp; device insights</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/Server.svg" width="16" height="16" alt=""></span><span>Server &amp; application</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Sys/Jira_Outline.svg" width="16" height="16" alt=""></span><span>Jira Issue</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Sys/Zabbix_14x14_outline.svg" width="16" height="16" alt=""></span><span>Zabbix problems</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/IPAddressPlanning.svg" width="16" height="16" alt=""></span><span>IP Planning</span></div>
+        <div class="vf-rail__section">Working Topics</div>
+        <div class="neo-sidebar__item"><span>General knowledge</span></div>
+        <div class="neo-sidebar__item"><span>Outage incident</span></div>
+        <div class="neo-sidebar__item"><span>Planning &amp; architecture</span></div>
+        <div class="neo-sidebar__item"><span>Compliance review</span></div>
+        <div class="vf-rail__section">Recent Chats</div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/Histroy-clock.svg" width="14" height="14" alt=""></span><span>IP address' inquiry of 10.11.128.3</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/Histroy-clock.svg" width="14" height="14" alt=""></span><span>Device check on Location JFK08</span></div>
+        <div class="neo-sidebar__item"><span class="ic"><img src="../img/Objects/Histroy-clock.svg" width="14" height="14" alt=""></span><span>Workflow review on discrepancies</span></div>
+      </div>
+      <div class="vf-rail__foot">
+        <span class="av">JZ</span>
+        <span class="txt"><span class="t">Josephzou</span><span class="s">josephzou@dev_ai.com</span></span>
+        <span class="gear" title="Settings"><img src="../img/Controls/Settings.svg" width="16" height="16" alt="Settings"></span>
+      </div>
+    </aside>
+
+    <!-- ============ Workspace ============ -->
+    <main class="neo-main">
+      <div class="vf-cap">
+        <div class="vf-head">
+          <button class="vf-back"><img src="../img/Controls/ArrowwithTail.svg" width="14" height="14" alt="">Back</button>
+          <div class="vf-profile">
+            <span class="vf-profile__label">Servers Profile:</span>
+            <span class="vf-src"><img src="../img/Sys/SN_16x16_Disc.svg" alt="">ServiceNow</span>
+            <img src="../img/Controls/DoubleLink.svg" width="14" height="14" alt="compared with">
+            <span class="vf-src"><img src="../img/Sys/VMW_16x16_Disc.svg" alt="">VMware vROps</span>
+            <button class="vf-switch">Switch
+              <svg class="vf-chev" viewBox="0 0 14 14" fill="none"><path d="M10.13 6 7.26 8.87a.36.36 0 0 1-.52 0L3.87 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+          <button class="vf-summarize"><img src="../img/Objects/GenAI.svg" width="14" height="14" alt="">Summarize</button>
+        </div>
+
+        <div class="vf-about">
+          <span class="lead"><img src="../img/Objects/Info.svg" width="14" height="14" alt="">About this page</span>
+          <span>Appliance: <b>Excluded</b></span>
+          <span>eviCore: <b>Excluded</b></span>
+          <span>Retired server: <b>Excluded</b></span>
+          <a>details</a>
+        </div>
+        <div class="vf-rule"></div>
+
+        <nav class="vf-tabs" role="tablist">
+          <button class="vf-tab active" role="tab" aria-selected="true">Stats</button>
+          <button class="vf-tab" role="tab">Trends</button>
+          <button class="vf-tab" role="tab">Insights</button>
+          <button class="vf-tab" role="tab">Risk alerts</button>
+        </nav>
+
+        <section class="vf-stats">
+          <div class="vf-stats__title">
+            <span><img src="../img/Sys/SN_16x16_Disc.svg" alt="">ServiceNow: 5,531</span>
+            <span><img src="../img/Sys/VMW_16x16_Disc.svg" alt="">vROps: 3,749</span>
+            <a>About the data</a>
+          </div>
+          <div class="vf-cards" id="cards">
+            <button class="vf-card sync" data-view="insync"><span class="k">In sync</span><span class="n">1,844</span><span class="s">62% of 2,978 records in both tools</span></button>
+            <button class="vf-card disc" data-view="mismatched"><span class="k">With discrepancy</span><span class="n">1,134</span></button>
+            <button class="vf-card" data-view="only-sn"><span class="k"><img src="../img/Sys/SN_16x16_Disc.svg" alt="">Only in ServiceNow</span><span class="n">2,553</span></button>
+            <button class="vf-card" data-view="only-vr"><span class="k"><img src="../img/Sys/VMW_16x16_Disc.svg" alt="">Only in vROps</span><span class="n">816</span></button>
+          </div>
+          <div class="vf-compare">
+            <span>Compare to previous run (Dec9,2026):</span>
+            <span><b>9 new mismatches</b> <span class="up">↑</span></span>
+            <span><b>6 resolved</b> <span class="ok">✓</span></span>
+            <a>view changes ›</a>
+          </div>
+        </section>
+        <div class="vf-rule"></div>
+
+        <!-- ===== The component ===== -->
+        <div class="vf-controls">
+          <div class="vf-viewgroup">
+            <div class="vf-viewcol">
+              <span class="lbl">Select view:</span>
+              <div class="vf-viewsel" id="viewSel">
+                <button class="vf-viewsel__trigger" id="viewTrigger" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="vf-viewsel__name"><span id="viewName">Mismatched hosts</span><span class="vf-viewsel__mod">&nbsp;(modified)</span>:</span>
+                  <span class="vf-viewsel__badge" id="viewCount">1,134</span>
+                  <svg class="vf-chev" viewBox="0 0 14 14" fill="none"><path d="M10.13 6 7.26 8.87a.36.36 0 0 1-.52 0L3.87 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <span class="vf-viewsel__pipe" aria-hidden="true">|</span>
+                <button class="vf-funnel" id="funnel" aria-pressed="false" aria-controls="filterBar" title="Show view filters">
+                  <svg width="14" height="14" viewBox="0 0 13 13.5" fill="none"><path d="M11.87 2.08c.47-.66 0-1.58-.81-1.58H1.94c-.81 0-1.28.92-.81 1.58l3.68 5.16c.12.17.19.37.19.58v3.81c0 .8.89 1.28 1.55.83l1-.67c.28-.18.45-.5.45-.83V7.82c0-.21.07-.41.19-.58l3.68-5.16Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="dot"></span>
+                </button>
+                <div class="vf-pop" id="viewPop" role="listbox" hidden></div>
+              </div>
+              <!-- State 3: balloon tip pointing at the funnel -->
+              <div class="vf-tip" id="filterTip" role="status">
+                <img src="../img/Objects/Info_Apricot.svg" width="14" height="14" alt="">
+                <span>The list is reflecting your customised filter settings.</span>
+                <button class="vf-tip__close" id="filterTipClose" title="Dismiss" aria-label="Dismiss"><img src="../img/Controls/Delete_Outline.svg" width="13" height="13" alt=""></button>
+              </div>
+            </div>
+            <div class="vf-viewlinks" id="viewLinks" hidden>
+              <button id="resetView">Default</button>
+              <button id="saveView">Save this view</button>
+              <div class="vf-pop vf-save" id="savePop" hidden>
+                <label for="saveName">Save the current filters as a new view</label>
+                <input id="saveName" type="text" autocomplete="off">
+                <div class="row">
+                  <button class="vf-btn" id="saveCancel">Cancel</button>
+                  <button class="vf-btn primary" id="saveConfirm">Save view</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="vf-actions">
+            <button class="vf-btn"><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M6 11.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11ZM13.5 13.5 10 10" stroke="#4A526B" stroke-linecap="round" stroke-linejoin="round"/></svg>Advance...</button>
+            <button class="vf-btn"><span class="muted">Layout:</span>Side by side<svg class="vf-chev" viewBox="0 0 14 14" fill="none"><path d="M10.13 6 7.26 8.87a.36.36 0 0 1-.52 0L3.87 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button class="vf-btn"><img src="../img/Objects/ColManagement.svg" width="14" height="14" alt="">Manage columns</button>
+            <button class="vf-btn">25/page<svg class="vf-chev" viewBox="0 0 14 14" fill="none"><path d="M10.13 6 7.26 8.87a.36.36 0 0 1-.52 0L3.87 6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button class="vf-btn"><img src="../img/Controls/Download-file.svg" width="14" height="14" alt="">Export</button>
+            <button class="vf-btn icon" title="Expand table"><svg width="14" height="14" viewBox="0 0 13 13" fill="none" stroke="#4A526B" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5.5h4v4M12.5.5l-5 5"/><rect x=".5" y="7.5" width="5" height="5"/><path d="M6 .5h.5M3.5.5H4M6.5 12.5H7M9 12.5h.5M.5 3.5V4M12.5 9v.5M.5 6v.5M12.5 6.5V7M.5.5h1M11.5 12.5h1M.5.5v1M12.5 11.5v1"/></svg></button>
+          </div>
+        </div>
+
+        <!-- State 2: filter bar -->
+        <div class="vf-filterbar" id="filterBar" aria-hidden="true">
+          <svg class="vf-notch" id="filterNotch" viewBox="0 0 14 8" aria-hidden="true">
+            <path class="fill" d="M0 8.6 7 1.2l7 7.4z"/>
+            <path class="edge" d="M0 8.1 7 1.2l7 6.9"/>
+          </svg>
+          <div class="vf-filterbar__panel" id="filterPanel">
+            <span class="vf-filterbar__lead">Filters:</span>
+            <div class="vf-filterbar__inner" id="filterInner"></div>
+            <button class="vf-filterbar__close" id="filterClose" title="Hide view filters" aria-label="Hide view filters"><img src="../img/Controls/Delete_Outline.svg" width="13" height="13" alt=""></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="vf-tablewrap" id="tableWrap">
+        <table class="vf-table">
+          <thead id="thead"></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+        <div class="vf-empty" id="empty" hidden><img src="../img/Graphics/emptybox.svg" alt="">No servers match these filters.</div>
+      </div>
+
+      <div class="vf-pager" id="pager"></div>
+    </main>
+  </div>
+</div>
+
+<!-- Demo chrome -->
+<div class="vf-caption" id="caption"></div>
+<div class="vf-demo" id="demo">
+  <span class="ttl">State</span>
+  <button data-step="1"><span class="i">1</span>Default</button>
+  <button data-step="2"><span class="i">2</span>Filter toggle on</button>
+  <button data-step="3"><span class="i">3</span>After filter changed</button>
+  <span class="sep"></span>
+  <button class="play" id="playBtn">
+    <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z" fill="currentColor"/></svg>
+    <span>Play walkthrough</span>
+  </button>
+</div>
+<div class="vf-cursor" id="cursor">
+  <svg width="20" height="24" viewBox="0 0 20 24"><path d="M2 1.5v18.2l4.6-4.3 3 6.9 3.1-1.3-3-6.8h6.4z" fill="#06001A" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+</div>
+<div class="vf-toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+/* ============================================================
+   Data model
+   A view = a name + a base count + its default filters.
+   Filters = { fieldKey: [selected option indexes] }.
+   "Modified" = current filters differ from the view's defaults.
+   ============================================================ */
+const $  = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Each field has 8 options; weights say how much of the population each one
+// holds, so un-ticking a big option moves the count a lot, a small one a little.
+const FIELDS = {
+  install:  { label: 'Install status', options: ['Installed', 'In maintenance', 'Pending install', 'Pending repair', 'In stock', 'On order', 'Absent', 'Stolen'] },
+  dns:      { label: 'DNS Domain',     options: ['INTERNAL.CIGNA.COM', 'Experss-scripts.com', 'ACCOUNTS.ROOT.CORP', 'hr.internal', 'lab.internal', 'dmz.internal', 'legacy.local', '(empty)'] },
+  cls:      { label: 'Class',          options: ['Linux Server', 'Windows Server', 'AIX Server', 'ESXi Host', 'Solaris Server', 'HP-UX Server', 'Unix Server', 'Mainframe'] },
+  os:       { label: 'OS family',      options: ['RHEL', 'Windows 2019', 'Windows 2022', 'Ubuntu', 'AIX 7', 'SLES', 'Solaris 11', 'Other'] },
+  loc:      { label: 'Location',       options: ['DFW01', 'JFK08', 'LAX03', 'ORD05', 'ATL02', 'SEA01', 'PHX04', 'BOS02'] },
+  env:      { label: 'Environment',    options: ['Production', 'Staging', 'QA', 'Development', 'DR', 'Lab', 'Sandbox', 'Unknown'] },
+  // Offered by "Add filter" only:
+  vendor:   { label: 'Manufacturer',   options: ['Dell', 'HPE', 'Cisco', 'Lenovo', 'VMware', 'IBM', 'Oracle', 'Other'] },
+  group:    { label: 'Support group',  options: ['Unix Ops', 'Windows Ops', 'DC Infra', 'Cloud Ops', 'DBA', 'App Support', 'NOC', 'Unassigned'] },
+};
+// The 5 default values cover ~90% of servers, so dropping a filter widens the
+// result a little and un-ticking a big value narrows it a lot.
+const WEIGHTS = [34, 24, 16, 10, 6, 4, 3, 3];
+const weightOf = (field, i) => WEIGHTS[i];
+const share = (field, sel) => sel.reduce((a, i) => a + weightOf(field, i), 0) / 100;
+
+// Six filters with five values each, as in the Figma chips ("+5").
+const DEFAULT_FILTERS = { install: [0,1,2,3,4], dns: [0,1,2,3,4], cls: [0,1,2,3,4], os: [0,1,2,3,4], loc: [0,1,2,3,4], env: [0,1,2,3,4] };
+const clone = o => JSON.parse(JSON.stringify(o));
+
+const views = [
+  { key: 'mismatched', name: 'Mismatched hosts',   base: 1134, defaults: clone(DEFAULT_FILTERS) },
+  { key: 'insync',     name: 'In sync hosts',      base: 1844, defaults: clone(DEFAULT_FILTERS) },
+  { key: 'only-sn',    name: 'Only in ServiceNow', base: 2553, defaults: clone(DEFAULT_FILTERS) },
+  { key: 'only-vr',    name: 'Only in vROps',      base: 816,  defaults: clone(DEFAULT_FILTERS) },
+];
+
+const state = {
+  view: views[0],
+  filters: clone(DEFAULT_FILTERS),
+  open: false,          // filter bar visible (state 2)
+  shownCount: 1134,     // number currently on screen (tweened)
+};
+
+// count = the view's count, scaled by how much each filter's coverage differs from its default.
+function countFor(view, filters) {
+  let c = view.base;
+  const keys = new Set([...Object.keys(view.defaults), ...Object.keys(filters)]);
+  keys.forEach(k => {
+    const def = view.defaults[k] ? share(k, view.defaults[k]) : 1;
+    const cur = filters[k] ? share(k, filters[k]) : 1;
+    c *= cur / def;
+  });
+  return Math.max(0, Math.round(c));
+}
+const sameSel = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+function isModified() {
+  const d = state.view.defaults, f = state.filters;
+  const keys = new Set([...Object.keys(d), ...Object.keys(f)]);
+  for (const k of keys) { if (!d[k] || !f[k] || !sameSel(d[k], f[k])) return true; }
+  return false;
+}
+const chipChanged = k => !state.view.defaults[k] || !sameSel(state.view.defaults[k], state.filters[k]);
+
+/* ============================================================
+   Table mock: rows are generated from a seed (the count), so any
+   filter change visibly reshuffles the page.
+   ============================================================ */
+const NAMES = ['CIWWTXNP11172','CIWWTXNP10896','CIWWTXNS0076','CIWWTXNP10279','CIWWTXNP10285','CIWWTXNP10874','CIWWTXNP11010','CIWWTXNP10713','CH3DW1121228','CH3QR1111175','CH3PW3003247','CH3QR1129737','CIWWTXNP10181','CH3PW1008802','CH3PW615711','CH3QR1111145','CH3DW1120417','CIWWTXNP10552','CH3PW3003391','CH3QR1129910','CIWWTXNS0102','CH3DW1121904','CIWWTXNP11288','CH3PW1008855','CH3QR1111802'];
+const DOMAINS = ['INTERNAL.CIGNA.COM', 'INTERNAL.CIGNA.COM', 'INTERNAL.CIGNA.COM', 'ACCOUNTS.ROOT.CORP', 'Experss-scripts.com', 'Experss-scripts.com'];
+const MEM = [256, 256, 256, 48, 16, 40, 72, 15.4];
+function rng(seed) { let s = seed >>> 0 || 1; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
+const hex = (r, n) => Array.from({ length: n }, () => '0123456789abcdef'[Math.floor(r() * 16)]).join('');
+
+function buildRows(count) {
+  const r = rng(count * 97 + 13);
+  const n = Math.min(25, count);
+  const order = NAMES.map(x => [x, r()]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+  return Array.from({ length: n }, (_, i) => {
+    const mem = MEM[Math.floor(r() * MEM.length)];
+    const diff = r() < 0.18;
+    return {
+      name: order[i % order.length],
+      idSn: '16941f8a8' + hex(r, 10), idVr: 'd864197f-' + hex(r, 4) + '-' + hex(r, 4),
+      cpu: [8, 8, 8, 4, 16][Math.floor(r() * 5)],
+      dns: DOMAINS[Math.floor(r() * DOMAINS.length)],
+      memSn: diff ? mem - 0.6 : mem, memVr: diff ? Math.ceil(mem) : mem,
+      os: ['RHEL 8.6', 'RHEL 7.9', 'Win 2019', 'Win 2022'][Math.floor(r() * 4)],
+      diff,
+    };
+  });
+}
+
+const FUNNEL_SM = '<svg width="13" height="13" viewBox="0 0 13 13.5" fill="none"><path d="M11.87 2.08c.47-.66 0-1.58-.81-1.58H1.94c-.81 0-1.28.92-.81 1.58l3.68 5.16c.12.17.19.37.19.58v3.81c0 .8.89 1.28 1.55.83l1-.67c.28-.18.45-.5.45-.83V7.82c0-.21.07-.41.19-.58l3.68-5.16Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SN = '<span><img src="../img/Sys/SN_16x16_Disc.svg" alt="">ServiceNow</span>';
+const VR = '<span><img src="../img/Sys/VMW_16x16_Disc.svg" alt="">VMware vROps</span>';
+const GROUPS = ['Device ID', 'CPU Cores', 'DNS Domain', 'Memory total', 'OS version'];
+
+function renderHead() {
+  $('#thead').innerHTML =
+    `<tr><th class="name" rowspan="2">Server name</th>${GROUPS.map(g => `<th class="grp" colspan="2"><span class="gh">${g}${FUNNEL_SM}</span></th>`).join('')}</tr>` +
+    `<tr>${GROUPS.map(() => `<th class="sub first">${SN}</th><th class="sub">${VR}</th>`).join('')}</tr>`;
+}
+function renderRows(count, animate) {
+  const rows = buildRows(count);
+  $('#empty').hidden = count > 0;
+  $('#tbody').innerHTML = rows.map(r => `
+    <tr class="${r.diff ? 'diff' : ''}">
+      <td class="name">${r.name}</td>
+      <td class="first">${r.idSn}</td><td class="sub2">${r.idVr}</td>
+      <td class="first">${r.cpu}</td><td class="sub2">${r.cpu}</td>
+      <td class="first">${r.dns}</td><td class="sub2 na">--</td>
+      <td class="first">${r.memSn}</td><td class="sub2">${r.memVr}</td>
+      <td class="first">${r.os}</td><td class="sub2">${r.os}</td>
+    </tr>`).join('');
+  if (animate && !reduceMotion) {
+    gsap.fromTo('#tbody tr', { autoAlpha: 0, y: 4 }, { autoAlpha: 1, y: 0, duration: 0.28, stagger: 0.012, ease: 'power2.out' });
+  }
+  renderPager(count);
+}
+function renderPager(count) {
+  const pages = Math.max(1, Math.ceil(count / 25));
+  const nums = pages <= 6
+    ? Array.from({ length: pages }, (_, i) => `<span class="${i === 0 ? 'active' : ''}">${i + 1}</span>`).join('')
+    : `<span class="active">1</span><span>2</span><span>3</span><span>…</span><span>${pages - 1}</span><span>${pages}</span>`;
+  $('#pager').innerHTML = `
+    <button class="nav"><span>←</span>Previous</button>
+    <div class="nums">${count ? nums : ''}</div>
+    <button class="nav">Next<span>→</span></button>`;
+}
+
+/* ============================================================
+   Component rendering
+   ============================================================ */
+const X_ICON = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
+const ADV_ICON = '<img src="../img/Objects/AddFilter.svg" width="14" height="14" alt="">';
+
+function renderChips() {
+  const keys = Object.keys(state.filters);
+  $('#filterInner').innerHTML =
+    keys.map(k => `
+      <span class="vf-chip ${chipChanged(k) ? 'is-changed' : ''}" data-field="${k}" role="button" tabindex="0">
+        <span>${FIELDS[k].label}:</span><span class="n">+${state.filters[k].length}</span>
+        <span class="x" data-remove="${k}" title="Remove filter">${X_ICON}</span>
+      </span>`).join('') +
+    `<button class="vf-link" id="clearAll">Clear all</button>
+     <span style="position:relative;"><button class="vf-link" id="addFilter">Add filter</button><div class="vf-pop" id="addPop" hidden></div></span>
+     <button class="vf-link adv" id="advEditor">${ADV_ICON}Advanced filter editor</button>`;
+}
+
+let prevModified = false;
+function renderSelector() {
+  const sel = $('#viewSel');
+  const mod = isModified();
+  $('#viewName').textContent = state.view.name;
+  sel.classList.toggle('is-open', state.open);
+  sel.classList.toggle('is-modified', mod);
+  $('#funnel').setAttribute('aria-pressed', state.open);
+  $('#funnel').title = state.open ? 'Hide view filters' : 'Show view filters';
+
+  // Modified-state extras: dot on the funnel + Default / Save this view links.
+  const links = $('#viewLinks');
+  if (mod && !prevModified) {
+    links.hidden = false;
+    if (!reduceMotion) {
+      gsap.fromTo('#resetView, #saveView', { autoAlpha: 0, x: -6 }, { autoAlpha: 1, x: 0, duration: 0.3, stagger: 0.06, ease: 'power2.out', delay: 0.1, clearProps: 'transform' });
+      gsap.fromTo('#funnel .dot', { scale: 0 }, { scale: 1, duration: 0.35, ease: 'back.out(3)' });
+    } else gsap.set('#funnel .dot', { scale: 1 });
+  } else if (!mod && prevModified) {
+    links.hidden = true; closeAllPops();
+    gsap.to('#funnel .dot', { scale: 0, duration: 0.15 });
+  }
+  prevModified = mod;
+  // Balloon tip: on while modified, unless the user closed it. Back to defaults re-arms it.
+  if (!mod) tipDismissed = false;
+  setTip(mod && !tipDismissed);
+  $$('.vf-card').forEach(c => c.classList.toggle('is-current', c.dataset.view === state.view.key));
+  syncStepper();
+}
+
+/* ---------- Balloon tip ----------
+   "The list is reflecting your customised filter settings." Sits 9px after the
+   "Select view:" label (as in Figma) with its pointer on the funnel. For a long
+   view name the bubble slides right so the pointer never leaves it. */
+const tip = $('#filterTip');
+let tipShown = false, tipDismissed = false, tipTl = null;
+
+function placeTip() {
+  const col = tip.parentElement.getBoundingClientRect();
+  const f = $('#funnel').getBoundingClientRect();
+  const fx = f.left + f.width / 2 - col.left;
+  const w = tip.offsetWidth;
+  let left = $('.vf-viewcol > .lbl').getBoundingClientRect().right - col.left + 9;
+  if (fx - left > w - 16) left = fx - (w - 16);
+  tip.style.left = left + 'px';
+  tip.style.setProperty('--tip-x', (fx - left) + 'px');
+  return fx - left;
+}
+
+function setTip(show) {
+  if (show === tipShown) return;
+  tipShown = show;
+  tipTl?.kill();
+  if (reduceMotion) { if (show) placeTip(); gsap.set(tip, { autoAlpha: show ? 1 : 0 }); return; }
+  if (show) {
+    const x = placeTip();
+    // Grows out of its pointer, just after "(modified)" has started to appear.
+    tipTl = gsap.fromTo(tip, { autoAlpha: 0, y: 6, scale: 0.9, transformOrigin: `${x}px 100%` },
+      { autoAlpha: 1, y: 0, scale: 1, duration: 0.4, ease: 'back.out(2.2)', delay: 0.18, clearProps: 'transform' });
+  } else {
+    tipTl = gsap.to(tip, { autoAlpha: 0, y: 4, duration: 0.16, ease: 'power1.in', clearProps: 'transform' });
+  }
+}
+
+$('#filterTipClose').addEventListener('click', e => { e.stopPropagation(); tipDismissed = true; setTip(false); });
+
+// Number tween on the badge + a small pulse so the change is noticed.
+function updateCount() {
+  const target = countFor(state.view, state.filters);
+  if (target === state.shownCount) return;
+  const o = { v: state.shownCount };
+  state.shownCount = target;
+  if (reduceMotion) { $('#viewCount').textContent = fmt(target); }
+  else {
+    gsap.to(o, { v: target, duration: 0.6, ease: 'power2.out', onUpdate: () => { $('#viewCount').textContent = fmt(o.v); } });
+    gsap.fromTo('#viewCount', { scale: 1.15 }, { scale: 1, duration: 0.45, ease: 'back.out(2)' });
+  }
+  renderRows(target, true);
+}
+
+function refresh({ rows = true } = {}) {
+  renderChips();
+  renderSelector();
+  if (rows) updateCount();
+}
+
+/* ---------- Filter bar open / close ----------
+   One timeline: the bar opens while the panel grows sideways from the
+   notch under the funnel, then the chips arrive. */
+const bar = $('#filterBar'), panel = $('#filterPanel'), notch = $('#filterNotch');
+let barTl = null;
+
+// Keep the notch under the funnel. The funnel moves when the selector's
+// label changes ("(modified)" grows in), so this tracks it live.
+function placeNotch() {
+  const f = $('#funnel').getBoundingClientRect();
+  const x = f.left + f.width / 2 - bar.getBoundingClientRect().left;
+  bar.style.setProperty('--notch-x', x + 'px');
+  return x;
+}
+// The balloon tip's pointer follows the funnel the same way.
+const placeAnchored = () => { placeNotch(); if (tipShown) placeTip(); };
+new ResizeObserver(placeAnchored).observe($('#viewSel'));
+addEventListener('resize', placeAnchored);
+
+function setOpen(open, { instant = false } = {}) {
+  if (state.open === open) return;
+  state.open = open;
+  closeAllPops();
+  bar.setAttribute('aria-hidden', !open);
+  renderSelector();
+  barTl?.kill();
+  // Clip only while the height animates; once open, chip popovers must be able to overflow.
+  const settle = () => { bar.style.overflow = open ? 'visible' : 'hidden'; };
+  bar.style.overflow = 'hidden';
+  const nx = placeNotch();
+
+  if (instant || reduceMotion) {
+    gsap.set(bar, { height: open ? 'auto' : 0 });
+    gsap.set(notch, { scale: 1 });
+    settle(); return;
+  }
+  if (open) {
+    const w = panel.offsetWidth;
+    barTl = gsap.timeline({ onComplete: settle })
+      .to(bar, { height: 'auto', duration: 0.32, ease: 'power3.out' })
+      .fromTo(notch, { scale: 0, transformOrigin: '50% 100%' }, { scale: 1, duration: 0.22, ease: 'back.out(3)' }, 0.02)
+      // clip-path makes its own stacking context, so it's cleared afterwards (dropdowns must escape the panel).
+      .fromTo(panel,
+        { clipPath: `inset(0px ${Math.max(0, w - nx - 14)}px 0px ${Math.max(0, nx - 14)}px round 8px)` },
+        { clipPath: 'inset(0px 0px 0px 0px round 8px)', duration: 0.42, ease: 'power3.out', clearProps: 'clipPath' }, 0.02)
+      // clearProps: a leftover transform would trap each chip's dropdown in the chip's own stacking context.
+      .fromTo('.vf-filterbar__lead, #filterInner > *, #filterClose', { autoAlpha: 0, y: -4 },
+        { autoAlpha: 1, y: 0, duration: 0.25, stagger: 0.03, ease: 'power2.out', clearProps: 'transform' }, 0.12);
+  } else {
+    barTl = gsap.to(bar, { height: 0, duration: 0.24, ease: 'power2.in' });
+  }
+}
+
+/* ---------- Popovers (kept minimal on purpose) ---------- */
+let openPop = null;
+function closeAllPops() { $$('.vf-pop').forEach(p => p.hidden = true); openPop = null; $('#viewTrigger').setAttribute('aria-expanded', 'false'); $$('.vf-chip.is-open').forEach(c => c.classList.remove('is-open')); }
+function showPop(pop) {
+  closeAllPops(); pop.hidden = false; openPop = pop;
+  if (!reduceMotion) gsap.fromTo(pop, { autoAlpha: 0, y: -4 }, { autoAlpha: 1, y: 0, duration: 0.18, ease: 'power2.out' });
+}
+document.addEventListener('click', e => {
+  if (openPop && !openPop.contains(e.target) && !e.target.closest('[data-pop-owner]')) closeAllPops();
+});
+
+// View dropdown
+function paintViewPop() {
+  $('#viewPop').innerHTML = views.map(v => `
+    <div class="vf-pop__item ${v === state.view ? 'is-current' : ''}" data-view="${v.key}" role="option">
+      <span>${v.name}</span><span class="cnt">${fmt(v === state.view ? state.shownCount : countFor(v, v.defaults))}</span>
+    </div>`).join('');
+}
+$('#viewTrigger').setAttribute('data-pop-owner', '');
+$('#viewTrigger').addEventListener('click', e => {
+  e.stopPropagation();
+  const pop = $('#viewPop');
+  if (!pop.hidden) { closeAllPops(); return; }
+  paintViewPop(); showPop(pop); $('#viewTrigger').setAttribute('aria-expanded', 'true');
+});
+$('#viewPop').addEventListener('click', e => {
+  const it = e.target.closest('[data-view]'); if (!it) return;
+  e.stopPropagation(); closeAllPops();
+  switchView(it.dataset.view);
+});
+function switchView(key) {
+  const v = views.find(v => v.key === key); if (!v) return;
+  state.view = v; state.filters = clone(v.defaults);
+  refresh();
+}
+$$('.vf-card').forEach(c => c.addEventListener('click', () => switchView(c.dataset.view)));
+
+// Funnel toggle
+$('#funnel').addEventListener('click', e => { e.stopPropagation(); setOpen(!state.open); });
+// × in the filter bar: same as toggling the funnel off. Focus goes back to the funnel,
+// so keyboard users land on the control that reopens the bar.
+$('#filterClose').addEventListener('click', e => {
+  e.stopPropagation(); setOpen(false);
+  if (e.detail === 0) $('#funnel').focus();   // keyboard activation only, no focus ring after a mouse click
+});
+
+// Filter bar delegation: chip popover, remove, clear, add, advanced
+$('#filterInner').addEventListener('click', e => {
+  const rm = e.target.closest('[data-remove]');
+  if (rm) {
+    e.stopPropagation(); closeAllPops();
+    const chip = rm.closest('.vf-chip');
+    const go = () => { delete state.filters[rm.dataset.remove]; refresh(); };
+    reduceMotion ? go() : gsap.to(chip, { autoAlpha: 0, scale: 0.85, duration: 0.16, onComplete: go });
+    return;
+  }
+  const chip = e.target.closest('.vf-chip');
+  if (chip && !e.target.closest('.vf-pop')) { e.stopPropagation(); openChipPop(chip); return; }
+  if (e.target.closest('#clearAll')) { closeAllPops(); state.filters = {}; refresh(); return; }
+  if (e.target.closest('#addFilter')) { e.stopPropagation(); openAddPop(); return; }
+  if (e.target.closest('#advEditor')) { toast('The advanced filter editor isn’t part of this demo'); }
+});
+$('#filterInner').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('vf-chip')) { e.preventDefault(); openChipPop(e.target); }
+});
+
+function openChipPop(chip) {
+  const k = chip.dataset.field;
+  if (chip.classList.contains('is-open')) { closeAllPops(); return; }
+  let pop = chip.querySelector('.vf-pop');
+  if (!pop) { pop = document.createElement('div'); pop.className = 'vf-pop'; chip.appendChild(pop); }
+  pop.innerHTML = `<div class="vf-pop__head">${FIELDS[k].label}</div>` + FIELDS[k].options.map((o, i) => `
+    <label class="vf-pop__item"><input type="checkbox" data-opt="${i}" ${state.filters[k].includes(i) ? 'checked' : ''}><span>${o}</span></label>`).join('');
+  showPop(pop); chip.classList.add('is-open');
+  pop.onclick = ev => ev.stopPropagation();
+  pop.onchange = ev => {
+    const i = +ev.target.dataset.opt;
+    const cur = state.filters[k];
+    state.filters[k] = ev.target.checked ? [...cur, i].sort((a, b) => a - b) : cur.filter(x => x !== i);
+    if (!state.filters[k].length) { delete state.filters[k]; closeAllPops(); refresh(); return; }
+    // Update this chip in place so its popover stays open while ticking boxes.
+    chip.querySelector('.n').textContent = '+' + state.filters[k].length;
+    chip.classList.toggle('is-changed', chipChanged(k));
+    renderSelector(); updateCount();
+  };
+}
+
+function openAddPop() {
+  const pop = $('#addPop');
+  const free = Object.keys(FIELDS).filter(k => !state.filters[k]);
+  pop.innerHTML = free.length
+    ? `<div class="vf-pop__head">Add a filter on…</div>` + free.map(k => `<div class="vf-pop__item" data-add="${k}">${FIELDS[k].label}</div>`).join('')
+    : `<div class="vf-pop__head">All fields are already filtered</div>`;
+  showPop(pop);
+  pop.onclick = ev => {
+    ev.stopPropagation();
+    const it = ev.target.closest('[data-add]'); if (!it) return;
+    closeAllPops();
+    // A new filter starts with its 4 largest options ticked.
+    const k = it.dataset.add;
+    state.filters[k] = [0,1,2,3,4,5,6,7].sort((a, b) => weightOf(k, b) - weightOf(k, a)).slice(0, 4).sort((a, b) => a - b);
+    refresh();
+    if (!reduceMotion) gsap.from(`.vf-chip[data-field="${k}"]`, { autoAlpha: 0, scale: 0.85, duration: 0.25, ease: 'back.out(2)', clearProps: 'transform' });
+  };
+}
+
+/* ---------- Modified-state actions ---------- */
+$('#resetView').addEventListener('click', () => {
+  closeAllPops();
+  state.filters = clone(state.view.defaults);
+  refresh();
+  toast(`Back to the default “${state.view.name}” view`);
+});
+$('#saveView').setAttribute('data-pop-owner', '');
+$('#saveView').addEventListener('click', e => {
+  e.stopPropagation();
+  const pop = $('#savePop');
+  if (!pop.hidden) { closeAllPops(); return; }
+  $('#saveName').value = `${state.view.name} · my filters`;
+  showPop(pop);
+  setTimeout(() => { $('#saveName').focus(); $('#saveName').select(); }, 30);
+});
+$('#savePop').addEventListener('click', e => e.stopPropagation());
+$('#saveCancel').addEventListener('click', () => closeAllPops());
+$('#saveName').addEventListener('keydown', e => { if (e.key === 'Enter') $('#saveConfirm').click(); if (e.key === 'Escape') closeAllPops(); });
+$('#saveConfirm').addEventListener('click', () => {
+  const name = $('#saveName').value.trim() || `${state.view.name} · my filters`;
+  const v = { key: 'saved-' + Date.now(), name, base: state.shownCount, defaults: clone(state.filters) };
+  views.push(v);
+  closeAllPops();
+  state.view = v;
+  refresh();
+  if (!reduceMotion) gsap.fromTo('#viewSel', { boxShadow: '0 0 0 4px rgba(98,113,235,.35)' }, { boxShadow: '0 0 0 0px rgba(98,113,235,0)', duration: 0.8, ease: 'power2.out' });
+  toast(`Saved as “${name}”. You'll find it in the view list.`);
+});
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllPops(); });
+
+/* ---------- Toast ---------- */
+let toastTl;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg;
+  toastTl?.kill();
+  toastTl = gsap.timeline()
+    .fromTo(t, { autoAlpha: 0, y: -8 }, { autoAlpha: 1, y: 0, duration: 0.2 })
+    .to(t, { autoAlpha: 0, duration: 0.25 }, '+=2.2');
+}
+
+/* ============================================================
+   Demo stepper: reflects the state, and jumps to a state on click.
+   ============================================================ */
+function currentStep() { return isModified() ? 3 : state.open ? 2 : 1; }
+function syncStepper() { $$('#demo [data-step]').forEach(b => b.classList.toggle('active', +b.dataset.step === currentStep())); }
+
+function goStep(n) {
+  closeAllPops();
+  if (n === 1 || n === 2) {
+    state.view = views[0]; state.filters = clone(views[0].defaults);
+    refresh();
+    setOpen(n === 2);
+  } else {
+    // The Figma "after filter changed" frame: filters edited, then the bar toggled off.
+    state.view = views[0];
+    state.filters = clone(views[0].defaults);
+    state.filters.dns = [0, 2, 3, 4];      // un-tick one domain
+    delete state.filters.cls;             // drop the Class filter
+    refresh();
+    setOpen(false);
+  }
+  syncStepper();
+}
+$$('#demo [data-step]').forEach(b => b.addEventListener('click', () => { stopWalkthrough(); goStep(+b.dataset.step); }));
+
+/* ============================================================
+   Walkthrough: a cursor goes through the flow
+   1 → click funnel → 2 → edit a chip, remove a chip → toggle off → 3 → Default.
+   It sends real clicks, so it runs the same code as a user would.
+   ============================================================ */
+let walk = null;
+const cursor = $('#cursor');
+function centerOf(el, dx = 0, dy = 0) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2 + dx, y: r.top + r.height / 2 + dy }; }
+function caption(html) {
+  const c = $('#caption');
+  if (!html) return gsap.to(c, { autoAlpha: 0, duration: 0.2 });
+  gsap.timeline().to(c, { autoAlpha: 0, duration: 0.12 }).call(() => { c.innerHTML = html; }).to(c, { autoAlpha: 1, duration: 0.2 });
+}
+function ripple(p) {
+  const r = document.createElement('div'); r.className = 'vf-ripple';
+  r.style.left = p.x + 'px'; r.style.top = p.y + 'px'; document.body.appendChild(r);
+  gsap.fromTo(r, { scale: 0.3, opacity: 1 }, { scale: 1.4, opacity: 0, duration: 0.5, ease: 'power2.out', onComplete: () => r.remove() });
+}
+
+function startWalkthrough() {
+  stopWalkthrough();
+  goStep(1);
+  const play = $('#playBtn'); play.classList.add('is-playing'); play.querySelector('span').textContent = 'Stop';
+  const start = { x: innerWidth / 2, y: innerHeight - 90 };
+  gsap.set(cursor, { x: start.x, y: start.y, autoAlpha: 0 });
+
+  const tl = gsap.timeline({ onComplete: () => { caption(null); gsap.to(cursor, { autoAlpha: 0, duration: 0.3 }); resetPlayBtn(); walk = null; } });
+  const moveTo = (getEl, dx, dy, dur = 0.7) => tl.to(cursor, {
+    duration: dur, ease: 'power2.inOut',
+    x: () => centerOf(typeof getEl === 'function' ? getEl() : $(getEl), dx, dy).x,
+    y: () => centerOf(typeof getEl === 'function' ? getEl() : $(getEl), dx, dy).y,
+  });
+  const click = (getEl) => tl.call(() => {
+    const el = typeof getEl === 'function' ? getEl() : $(getEl);
+    ripple({ x: gsap.getProperty(cursor, 'x'), y: gsap.getProperty(cursor, 'y') });
+    el.click();
+  }).to(cursor, { scale: 0.85, duration: 0.08, yoyo: true, repeat: 1 });
+
+  tl.to(cursor, { autoAlpha: 1, duration: 0.2 })
+    .call(() => caption('<b>1 · Default</b>: the view is “Mismatched hosts”, with 1,134 rows'))
+    .to({}, { duration: 1.4 });
+  moveTo('#funnel', 2, 4);
+  click('#funnel');
+  tl.call(() => caption('<b>2 · Filter toggle on</b>: the funnel opens this view’s filters'));
+  tl.to({}, { duration: 1.3 });
+  moveTo('.vf-chip[data-field="dns"]', 10, 4);
+  click('.vf-chip[data-field="dns"]');
+  tl.to({}, { duration: 0.5 });
+  moveTo(() => $('.vf-chip[data-field="dns"] .vf-pop label:nth-of-type(2) input'), 2, 3, 0.5);
+  click(() => $('.vf-chip[data-field="dns"] .vf-pop label:nth-of-type(2) input'));
+  tl.call(() => caption('<b>3 · After filter changed</b>: the view is marked “(modified)” and a <b>tip</b> points at the filter'));
+  tl.to({}, { duration: 1.4 });
+  moveTo(() => $('.vf-chip[data-field="cls"] .x'), 2, 3);
+  click(() => $('.vf-chip[data-field="cls"] .x'));
+  tl.to({}, { duration: 1.1 });
+  moveTo('#filterClose', 0, 2);
+  tl.call(() => caption('Done with the filters? The <b>×</b> at the end of the bar hides them'));
+  tl.to({}, { duration: 1.1 });
+  click('#filterClose');
+  tl.to({}, { duration: 0.4 });
+  tl.call(() => caption('With the filters hidden, the <b>dot on the funnel</b> shows they were changed'));
+  tl.to({}, { duration: 1.8 });
+  moveTo('#saveView', 0, 4);
+  tl.call(() => caption('Keep the changes with <b>Save this view</b>, or go back with <b>Default</b>'));
+  tl.to({}, { duration: 1.2 });
+  moveTo('#resetView', 0, 4, 0.5);
+  tl.to({}, { duration: 0.4 });
+  click('#resetView');
+  tl.call(() => caption('<b>Default</b> puts the view back to 1,134 rows'));
+  tl.to({}, { duration: 1.8 });
+  walk = tl;
+}
+function resetPlayBtn() { const p = $('#playBtn'); p.classList.remove('is-playing'); p.querySelector('span').textContent = 'Play walkthrough'; }
+function stopWalkthrough() {
+  if (!walk) return;
+  walk.kill(); walk = null;
+  caption(null); gsap.to(cursor, { autoAlpha: 0, duration: 0.2 }); resetPlayBtn();
+}
+$('#playBtn').addEventListener('click', e => { e.stopPropagation(); walk ? stopWalkthrough() : startWalkthrough(); });
+// A real click anywhere else hands control back to the user.
+document.addEventListener('pointerdown', e => { if (walk && e.isTrusted && !e.target.closest('#playBtn')) stopWalkthrough(); }, true);
+
+/* ---------- Boot ---------- */
+renderHead();
+renderChips();
+renderSelector();
+renderRows(state.shownCount, false);
+const hashStep = +(location.hash.match(/state=(\d)/) || [])[1];
+if (hashStep >= 1 && hashStep <= 3) {
+  goStep(hashStep);
+}
+</script>
+</body>
+</html>
